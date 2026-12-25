@@ -3,7 +3,7 @@
 
   /* ---------- 기본 도구 ---------- */
   const KEY = 'life-dashboard-v1';
-  const APP_VERSION = '2026.12.25.4'; // 올릴 때마다 version.json 과 index.html 의 ?v= 도 같이 바꿈
+  const APP_VERSION = '2026.12.25.5'; // 올릴 때마다 version.json 과 index.html 의 ?v= 도 같이 바꿈
   const $ = (s, el = document) => el.querySelector(s);
   const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const uid = () => Math.random().toString(36).slice(2, 9) + Date.now().toString(36).slice(-4);
@@ -849,19 +849,26 @@
       <p class="hint">기록은 기존 기기 기록과 백업에 포함돼요. 비서 동기화를 켠 경우 비공개 저장소에도 포함되니 민감한 내용은 생략해도 돼요.</p>
     </section>`;
   }
+  const JOURNEY_QUICK = ['산책','독서','음악 듣기','맛있는 음식','새로운 경험','아무것도 하지 않기'];
   function openJourney(id,d) {
     const r=id?journeyFind(id):{date:d||today(),action:'',minutes:null,feeling:''};
     if(!r||localLoadError)return;
     const dlg=$('#dlg');
-    dlg.innerHTML=`<form class="dlg" data-form="journey" data-id="${esc(id||'')}">
-      <h2>${id?'마음에 남은 순간 고치기':'🌱 나만의 순간 기록'}</h2>
-      <p class="hint">무엇을 했는지, 마음에 어떤 느낌이 남았는지. 짧게 한 줄이어도 괜찮아요.</p>
-      <label class="field"><span>날짜</span><input name="date" type="date" value="${esc(r.date)}" max="${today()}" required></label>
-      <label class="field"><span>나를 위해 한 행동</span><input name="action" value="${esc(r.action)}" maxlength="160" placeholder="예: 아무 목적 없이 동네 산책" required></label>
-      <label class="field"><span>내가 보낸 시간 (분 · 선택)</span><input name="minutes" type="number" inputmode="numeric" min="1" max="1440" step="1" value="${r.minutes??''}" placeholder="모르면 비워도 돼요"></label>
-      <label class="field"><span>어떤 느낌이었어? 또 하고 싶어? (선택)</span><textarea name="feeling" maxlength="500" placeholder="예: 바람 냄새가 좋았고 마음이 편해졌다.">${esc(r.feeling)}</textarea></label>
-      <p class="hint">점수·목표·완료 체크는 없어요. 기존 비공개 백업에 함께 저장돼요.</p>
-      <div class="row end">${id?`<button type="button" class="btn ghost danger" data-act="journey-delete" data-id="${esc(id)}" style="margin-right:auto">삭제</button>`:''}<button type="button" class="btn ghost" data-close>취소</button><button class="btn primary">기록 저장</button></div>
+    const recent=[...new Set(journeyList().map(x=>x.action))].filter(x=>x.length<=28&&!JOURNEY_QUICK.includes(x)).slice(0,3);
+    const quick=[...recent,...JOURNEY_QUICK];
+    dlg.innerHTML=`<form class="dlg journey-dlg" data-form="journey" data-id="${esc(id||'')}">
+      <h2>🌱 I Like${id?' · 기록 수정':''}</h2>
+      <p class="muted small" data-journey-date>${esc(shortDate(r.date))}${r.date===today()?' · 오늘':''}</p>
+      ${id?'':`<p class="hint">한 번 누르면 바로 저장돼요.</p>
+      <div class="journey-quick">${quick.map(action=>`<button type="button" class="btn sm" data-act="journey-quick" data-value="${esc(action)}">${esc(action)}</button>`).join('')}</div>`}
+      <label class="field"><span>${id?'나를 위해 한 것':'또는 직접 한 줄'}</span><input name="action" value="${esc(r.action)}" maxlength="160" placeholder="예: 햇볕 쬐기" required autocomplete="off"></label>
+      <details class="journey-extra"><summary>날짜·시간·느낌 (선택)</summary>
+        <label class="field"><span>날짜</span><input name="date" type="date" value="${esc(r.date)}" max="${today()}" required></label>
+        <label class="field"><span>내가 보낸 시간 (분)</span><input name="minutes" type="number" inputmode="numeric" min="1" max="1440" step="1" value="${r.minutes??''}" placeholder="모르면 비워도 돼요"></label>
+        <label class="field"><span>어떤 느낌이었어?</span><textarea name="feeling" maxlength="500" placeholder="한 줄이면 충분해요.">${esc(r.feeling)}</textarea></label>
+        <p class="hint">기존 비공개 백업에 함께 저장돼요.</p>
+      </details>
+      <div class="row end">${id?`<button type="button" class="btn ghost danger" data-act="journey-delete" data-id="${esc(id)}" style="margin-right:auto">삭제</button>`:''}<button type="button" class="btn ghost" data-close>취소</button><button type="submit" class="btn primary">저장</button></div>
     </form>`;
     openDlg(dlg);
   }
@@ -1993,6 +2000,14 @@
       case 'journey-plan': openEvent(null,el.dataset.d||today(),true); return;
       case 'journey-add': openJourney(null,el.dataset.d||today()); return;
       case 'journey-edit': openJourney(id); return;
+      case 'journey-quick': {
+        const f=el.closest('form[data-form=journey]');
+        if(!f||f.dataset.id||!el.dataset.value||localLoadError)return;
+        f.elements.action.value=el.dataset.value;
+        if(typeof f.requestSubmit==='function')f.requestSubmit();
+        else f.querySelector('button[type=submit]').click();
+        return;
+      }
       case 'journey-delete': {
         if(el.dataset.armed!=='1'){el.dataset.armed='1';el.textContent='한 번 더 누르면 지워져요';return;}
         const old=state.operations.journey;
@@ -2368,6 +2383,10 @@
 
   document.addEventListener('change', (e) => {
     const el = e.target;
+    if(el.name==='date'&&el.closest('form[data-form=journey]')&&validJourneyDate(el.value)){
+      const label=el.closest('form').querySelector('[data-journey-date]');
+      if(label)label.textContent=shortDate(el.value)+(el.value===today()?' · 오늘':'');
+    }
     if (el.hasAttribute('data-money-import')) {
       const file=el.files?.[0];if(!file)return;
       (async()=>{try{const restored=parseMoney(JSON.parse(await file.text()));if(!await ask('백업 파일의 돈 기록으로 지금 기록을 바꿀까요? 먼저 현재 백업을 내려받았는지 확인하세요.'))return;const warn=moneyWarning;moneyWarning='';if(!moneySave(restored)){moneyWarning=warn;return;}moneyEditId='';render();toast('돈 기록을 가져왔어요.');}catch{toast('읽을 수 없는 돈 기록 백업이에요.');}finally{el.value='';}})();return;
