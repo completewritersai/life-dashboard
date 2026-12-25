@@ -841,7 +841,7 @@
     const t=today();
     const upcoming=state.events.filter(e=>e.personal===true&&evEnd(e)>=t&&e.start<=addDays(t,7)).sort((a,b)=>a.start.localeCompare(b.start)||evSort(a,b));
     const records=journeyList();
-    return `<section class="card journey-card" id="journey"><div class="card-head"><h2>🌱 나를 알아가는 여정</h2></div>
+    return `<section class="card journey-card" id="journey"><div class="card-head"><h2>🌱 I Like</h2></div>
       <p class="hint">성과나 돈과 상관없이, 오직 나를 위한 시간. 하고 싶은 게 없으면 쉬어도 괜찮아요.</p>
       ${upcoming.length?upcoming.slice(0,3).map(e=>`<p class="journey-upcoming">♡ ${esc(shortDate(e.start))}${e.time?' '+esc(e.time):''} · ${esc(e.title)}</p>`).join(''):'<p class="muted small">가까운 나만의 일정이 없어요. 마음이 끌릴 때 추가해도 돼요.</p>'}
       <div class="row journey-actions"><button class="btn sm" data-act="journey-plan" data-d="${t}">♡ 나만의 시간 잡기</button><button class="btn sm primary" data-act="journey-add" data-d="${t}">+ 경험 기록</button></div>
@@ -1324,7 +1324,7 @@
         ${hol ? `<p class="cal-hol">🎉 ${esc(hol)}</p>` : ''}
         ${day.length ? day.map(evRow).join('') : '<p class="muted small day-none">일정이 없어요</p>'}
         <div class="journey-day">
-          <div class="card-head"><h3>🌱 나만의 시간</h3></div>
+          <div class="card-head"><h3>🌱 I Like · 나만의 시간</h3></div>
           <div class="row journey-actions"><button class="btn sm" data-act="journey-plan" data-d="${calSel}">♡ 시간 잡기</button>${calSel<=t?`<button class="btn sm" data-act="journey-add" data-d="${calSel}">+ 경험 기록</button>`:''}</div>
           ${journeyList().filter(r=>r.date===calSel).map(journeyRow).join('')}
         </div>
@@ -1695,7 +1695,7 @@
         }).join('')||'<p class="muted small">운영판에 기록하면 여기에 모여요.</p>'}
         <p class="hint">기록이 없는 날은 실패가 아니에요.</p>
       </section>
-      <section class="card journey-card"><div class="card-head"><h2>🌱 이번 주 나만의 순간</h2></div>
+      <section class="card journey-card"><div class="card-head"><h2>🌱 I Like · 이번 주 나만의 순간</h2></div>
         <p class="hint">마음이 끌렸던 순간을 돌아봐요. 기록이 없어도 괜찮아요.</p>
         ${journeyList().filter(r=>r.date>=ws&&r.date<=addDays(ws,6)).map(journeyRow).join('')}
       </section>
