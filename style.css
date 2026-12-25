@@ -668,3 +668,16 @@ input[type=date]::-webkit-date-and-time-value, input[type=time]::-webkit-date-an
 
 .sync-recovery { border:1px solid var(--due); border-radius:12px; padding:12px; margin:10px 0; background:var(--due-soft); }
 .sync-recovery[hidden] { display:none; }
+
+/* 나만의 여정: 할 일 카운터와 구분하되 기존 색상과 접근성 유지 */
+.journey-card { border-color:var(--line); border-left:3px solid #9a78cb; }
+.journey-card .card-head,.journey-actions { flex-wrap:wrap; gap:8px; }
+.journey-card h3 { margin:12px 0 5px; font-size:.95rem; }
+.journey-upcoming { padding:6px 0; overflow-wrap:anywhere; }
+.journey-day { margin-top:12px; padding:12px 0; border-top:1px solid var(--line); }
+.journey-actions { margin:8px 0; }
+.journey-row { border:0; border-top:1px solid var(--line); display:flex; flex-direction:column; align-items:flex-start; gap:4px; width:100%; padding:9px 0; background:transparent; color:inherit; text-align:left; font:inherit; overflow-wrap:anywhere; cursor:pointer; }
+.journey-row strong,.journey-feeling { max-width:100%; white-space:pre-wrap; overflow-wrap:anywhere; }
+.journey-date { font-size:.8rem; color:var(--muted); }
+.journey-feeling { font-size:.88rem; }
+.cd-journey { font-size:10px; margin-left:2px; font-weight:bold; }
