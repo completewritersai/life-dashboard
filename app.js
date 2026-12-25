@@ -3,7 +3,7 @@
 
   /* ---------- 기본 도구 ---------- */
   const KEY = 'life-dashboard-v1';
-  const APP_VERSION = '2026.12.25.2'; // 올릴 때마다 version.json 과 index.html 의 ?v= 도 같이 바꿈
+  const APP_VERSION = '2026.12.25.3'; // 올릴 때마다 version.json 과 index.html 의 ?v= 도 같이 바꿈
   const $ = (s, el = document) => el.querySelector(s);
   const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const uid = () => Math.random().toString(36).slice(2, 9) + Date.now().toString(36).slice(-4);
@@ -133,17 +133,45 @@
     return out;
   }
 
+  const plainRecord = x => !!x&&typeof x==='object'&&!Array.isArray(x);
+  const validRecordId = x => plainRecord(x)&&(!('id' in x)||(typeof x.id==='string'&&/^[A-Za-z0-9_-]{1,128}$/.test(x.id)));
+  function validateMainRecord(d) {
+    if(!plainRecord(d)||!Array.isArray(d.tasks)||!d.tasks.every(validRecordId))return false;
+    for(const k of ['events','experiments','cats','serials','parked','reviews'])if(k in d&&(!Array.isArray(d[k])||!d[k].every(validRecordId)))return false;
+    if(d.events?.some(e=>typeof e.start!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(e.start)))return false;
+    if(d.serials?.some(w=>'eps' in w&&(!Array.isArray(w.eps)||!w.eps.every(validRecordId))))return false;
+    if(d.reviews?.some(x=>'next' in x&&!Array.isArray(x.next)))return false;
+    if(d.vision!==undefined&&!plainRecord(d.vision))return false;
+    const v=d.vision||{};
+    for(const k of ['goals','checkins'])if(k in v&&(!Array.isArray(v[k])||!v[k].every(validRecordId)))return false;
+    if(v.week!==undefined&&(!plainRecord(v.week)||('items' in v.week&&!Array.isArray(v.week.items))))return false;
+    if(v.peaks!==undefined&&(!plainRecord(v.peaks)||Object.values(v.peaks).some(l=>!Array.isArray(l)||!l.every(validRecordId)||l.some(pk=>'steps' in pk&&(!Array.isArray(pk.steps)||!pk.steps.every(validRecordId))))))return false;
+    if(d.rules!==undefined&&(!plainRecord(d.rules)||Object.values(d.rules).some(x=>!Array.isArray(x)||!x.every(validRecordId))))return false;
+    if(d.tasks.some(x=>['day','due','doneDate'].some(k=>x[k]!=null&&x[k]!==''&&(typeof x[k]!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(x[k])))))return false;
+    if(d.events?.some(e=>e.end&&(typeof e.end!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(e.end))||e.time&&(typeof e.time!=='string'||!/^([01]\d|2[0-3]):[0-5]\d$/.test(e.time))))return false;
+    if(d.ruleLog!==undefined&&(!plainRecord(d.ruleLog)||Object.values(d.ruleLog).some(x=>!Array.isArray(x))))return false;
+    return true;
+  }
+  let localLoadError=false,localRawRecovery='';
   function load() {
     try {
       const raw = localStorage.getItem(KEY);
-      if (raw) return merge(defaultState(), JSON.parse(raw));
-    } catch (e) { /* 저장소를 못 쓰는 환경 */ }
+      if (raw!==null) {
+        localRawRecovery=raw;
+        const data=JSON.parse(raw);
+        if(!validateMainRecord(data))throw Error('bad local record');
+        const out=merge(defaultState(),data);
+        localRawRecovery='';
+        return out;
+      }
+    } catch (e) { localLoadError=true; }
     return defaultState();
   }
 
   let state = load();
   let saveWarned = false;
   function save() {
+    if(localLoadError){if(!saveWarned){toast('기존 기록을 보호하기 위해 저장이 중지됐어요. 백업 복구를 먼저 확인해 주세요.');saveWarned=true;}return;}
     try { localStorage.setItem(KEY, JSON.stringify(state)); }
     catch (e) { if (!saveWarned) { toast('저장이 안 돼요. 설정 → 내보내기로 백업해 주세요.'); saveWarned = true; } }
     queueSync();
@@ -159,7 +187,7 @@
     catch (e) { return { on: false, repo: '', token: '' }; }
   })();
   const saveSync = () => { try { localStorage.setItem(SYNC_KEY, JSON.stringify(sync)); } catch (e) { /* 저장소를 못 쓰는 환경 */ } };
-  const syncReady = () => !!(sync.repo && sync.token);
+  const syncReady = () => !!(typeof sync.repo==='string' && /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(sync.repo) && !sync.repo.split('/').some(x=>x==='.'||x==='..') && sync.token);
   const normRepo = (v) => String(v || '').trim().replace(/^https?:\/\/github\.com\//, '').replace(/\.git$/, '').replace(/\/+$/, '');
   // 아이폰은 체크박스·버튼을 눌러도 입력칸을 '벗어난 것'으로 안 쳐서 change가 안 옴 → 누르는 순간 칸에 적힌 값을 직접 읽어 저장
   function syncApplyInputs() {
@@ -167,7 +195,7 @@
     let changed = false;
     if (r && normRepo(r.value) !== sync.repo) { sync.repo = normRepo(r.value); changed = true; }
     if (t && t.value.trim() && t.value.trim() !== sync.token) { sync.token = t.value.trim(); changed = true; }
-    if (changed) { sync.lastHash = null; sync.sha = undefined; sync.lastErr = ''; }
+    if (changed) { sync.lastHash = null; sync.sha = undefined; sync.lastOk=''; sync.lastMode=''; sync.lastErr = ''; sync.conflict=false; clearTimeout(syncTimer); syncTimer=null; }
     saveSync();
   }
   // 화면을 다시 그리지 않고 설정 카드만 맞춤 (다시 그리면 누르던 버튼이 사라져서 눌림이 씹힘)
@@ -179,6 +207,7 @@
     if (hint) hint.hidden = !!(sync.on || sync.lastOk);
     if (clr) clr.hidden = !(sync.token || sync.repo);
     if (st) st.textContent = syncStatus();
+    const recover=$('#sync-recovery'); if(recover)recover.hidden=!sync.conflict;
   }
   let syncTimer = null, syncBusy = false, syncAgain = false;
   const hashOf = (str) => { let h = 5381; for (let i = 0; i < str.length; i++) h = ((h << 5) + h + str.charCodeAt(i)) | 0; return h; };
@@ -188,10 +217,49 @@
     for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
     return btoa(bin);
   };
-  const ghFetch = (path, opts = {}) => fetch(`https://api.github.com/repos/${sync.repo}/contents/${path}`, {
-    ...opts,
-    headers: { Accept: 'application/vnd.github+json', 'X-GitHub-Api-Version': '2022-11-28', Authorization: `Bearer ${sync.token}` },
-  });
+  const ghHeaders = conn=>({Accept:'application/vnd.github+json','X-GitHub-Api-Version':'2022-11-28',Authorization:`Bearer ${conn.token}`});
+  const ghFetch = (path,opts={},conn=sync)=>fetch(`https://api.github.com/repos/${conn.repo}/contents/${path}`,{...opts,headers:ghHeaders(conn)});
+  const currentConnection=conn=>sync.repo===conn.repo&&sync.token===conn.token;
+  async function verifyPrivateRepo(conn){
+    const r=await fetch(`https://api.github.com/repos/${conn.repo}`,{headers:ghHeaders(conn),cache:'no-store'});
+    if(!r.ok)throw Error(syncWhy(r.status));
+    const data=await r.json();
+    if(data.private!==true||(data.visibility&&data.visibility!=='private'))throw Error('개인 기록은 비공개(Private) 저장소에만 올릴 수 있어요.');
+  }
+  const syncHash=body=>`${body.length}:${hashOf(body)}`;
+  const SYNC_RESCUE_LOCAL='life-dashboard-rescue-local-v1', SYNC_RESCUE_REMOTE='life-dashboard-rescue-remote-v1';
+  async function fetchRemoteBackup(conn,{allowMissing=false,verified=false}={}){
+    if(!verified)await verifyPrivateRepo(conn);
+    const r=await ghFetch(SYNC_FILE,{cache:'no-store'},conn);
+    if(r.status===404&&allowMissing)return null;
+    if(!r.ok)throw Error(syncWhy(r.status));
+    const file=await r.json();
+    if(!file.sha||file.encoding!=='base64'||typeof file.content!=='string')throw Error('원격 백업 파일을 읽을 수 없어요.');
+    const bytes=Uint8Array.from(atob(file.content.replace(/\s/g,'')),c=>c.charCodeAt(0));
+    const doc=JSON.parse(new TextDecoder().decode(bytes));
+    const d=doc?.state;
+    if(doc?.app!=='life-dashboard'||!validateMainRecord(d))throw Error('기존 원격 파일의 기록 형식을 확인할 수 없어요. 덮어쓰지 않았어요.');
+    return {sha:file.sha,state:d,updated:typeof doc.updated==='string'&&!Number.isNaN(Date.parse(doc.updated))?doc.updated:''};
+  }
+  function markConflict(message='다른 버전의 원격 백업이 있어요. 두 기록을 보호하기 위해 자동 올리기를 중지했어요.'){
+    sync.conflict=true;sync.on=false;sync.lastErr=message;
+    clearTimeout(syncTimer);syncTimer=null;
+  }
+  function rescueBackup(key,data){
+    try { localStorage.setItem(key,JSON.stringify({savedAt:new Date().toISOString(),state:data}));return true; }
+    catch { toast('복구용 백업을 저장할 수 없어요. 기록을 먼저 내려받아 주세요.');return false; }
+  }
+  function rescueCurrentRecord(){
+    if(!localLoadError)return rescueBackup(SYNC_RESCUE_LOCAL,state);
+    try {
+      if(!localRawRecovery)throw Error('missing raw');
+      localStorage.setItem(SYNC_RESCUE_LOCAL,JSON.stringify({savedAt:new Date().toISOString(),raw:localRawRecovery}));
+      return true;
+    } catch {toast('기존 원본을 복구 사본으로 저장하지 못했어요. 원본을 먼저 내려받아 주세요.');return false;}
+  }
+  function readRescue(key){
+    try {const raw=localStorage.getItem(key);return raw?JSON.parse(raw):null;}catch{return null;}
+  }
   const syncWhy = (code) => ({
     401: '토큰이 맞지 않거나 기간이 끝났어요',
     403: '권한이 없어요. 토큰에 이 저장소의 Contents 읽기·쓰기 권한이 있는지 확인해 주세요',
@@ -200,44 +268,92 @@
   const syncWhen = (iso) => { const d = new Date(iso); return `${d.getMonth() + 1}/${d.getDate()} ${pad(d.getHours())}:${pad(d.getMinutes())}`; };
   function syncStatus() {
     if (!syncReady()) return '아직 연결 안 됐어요. 저장소와 토큰을 넣고 [지금 올리기]를 눌러 주세요.';
+    if (sync.conflict) return `⚠️ 자동 올리기 중단 · ${sync.lastErr||'백업 기록을 확인해 주세요.'}`;
     if (sync.lastErr) return `⚠️ ${sync.lastErr}`;
     if (!sync.lastOk) return '연결 정보를 저장했어요. [지금 올리기]로 확인해 주세요.';
-    return `✅ ${syncWhen(sync.lastOk)}에 올렸어요${sync.on ? '' : ' (자동 올리기는 꺼져 있어요)'}`;
+    return `✅ ${syncWhen(sync.lastOk)}에 ${sync.lastMode==='read'?'원격 기록을 확인했어요':'올렸어요'}${sync.on ? '' : ' (자동 올리기는 꺼져 있어요)'}`;
   }
-  async function pushSync(force) {
-    if (!syncReady()) return { ok: false, msg: '저장소와 토큰을 먼저 넣어 주세요' };
-    if (syncBusy) { syncAgain = true; return { ok: true, msg: '올리는 중이에요' }; }
-    const body = JSON.stringify(state);
-    const h = `${body.length}:${hashOf(body)}`;
-    if (!force && h === sync.lastHash) return { ok: true, msg: '바뀐 게 없어요' };
-    syncBusy = true;
-    let res;
-    try {
-      const content = toB64(JSON.stringify({ app: 'life-dashboard', version: APP_VERSION, updated: new Date().toISOString(), state }));
-      const put = (sha) => ghFetch(SYNC_FILE, { method: 'PUT', body: JSON.stringify({ message: `기록 ${today()} ${new Date().toTimeString().slice(0, 5)}`, content, ...(sha ? { sha } : {}) }) });
-      let r = await put(sync.sha);
-      if (r.status === 409 || r.status === 422) { // 파일이 이미 있는데 sha가 없거나 낡았을 때: 지금 sha를 받아 한 번 더
-        const g = await ghFetch(SYNC_FILE);
-        r = await put(g.ok ? (await g.json()).sha : undefined);
+  // 자동 충돌 해결 금지: 비교 대상 SHA로 한 번만 쓰고, 충돌하면 최신 원격 백업을 보호한다.
+  async function pushSync(force,confirmedSha=null) {
+    if(localLoadError)return {ok:false,msg:'기기 기록을 먼저 복구해야 동기화할 수 있어요.'};
+    if(!force&&!confirmedSha&&!sync.on)return {ok:false,msg:'자동 올리기가 꺼져 있어요.'};
+    if(!syncReady())return {ok:false,msg:'비공개 저장소 이름과 토큰을 확인해 주세요.'};
+    if(sync.conflict&&!confirmedSha)return {ok:false,msg:sync.lastErr||'백업 충돌을 먼저 해결해 주세요.'};
+    if(syncBusy){syncAgain=true;return {ok:false,msg:'다른 저장 작업이 진행 중이에요.'};}
+    const conn={repo:sync.repo,token:sync.token}, body=JSON.stringify(state), h=syncHash(body);
+    if(!force&&h===sync.lastHash)return {ok:true,msg:'바뀐 게 없어요'};
+    syncBusy=true;
+    const initialSha=confirmedSha||sync.sha;
+    let res={ok:false,msg:'연결이 변경됐어요.'};
+    try{
+      await verifyPrivateRepo(conn);
+      if(!currentConnection(conn))return res;
+      let sha=initialSha;
+      if(!sha){
+        const existing=await fetchRemoteBackup(conn,{allowMissing:true,verified:true});
+        if(!currentConnection(conn))return res;
+        if(existing){
+          if(JSON.stringify(existing.state)===body){
+            sync.sha=existing.sha;sync.lastHash=h;sync.lastOk=existing.updated||new Date().toISOString();sync.lastMode='read';sync.lastErr='';sync.conflict=false;
+            res={ok:true,msg:'같은 기록이라 기존 백업을 그대로 연결했어요.'};
+            return res;
+          }
+          markConflict('이미 원격 백업이 있어요. 이 기기 기록과 비교 후 복구 방법을 선택해 주세요.');
+          res={ok:false,msg:sync.lastErr};return res;
+        }
       }
-      if (!r.ok) throw new Error(syncWhy(r.status));
-      sync.sha = (await r.json()).content.sha;
-      sync.lastHash = h; sync.lastOk = new Date().toISOString(); sync.lastErr = '';
-      res = { ok: true, msg: '비서 저장소에 올렸어요' };
-    } catch (e) {
-      sync.lastErr = e instanceof TypeError ? '인터넷에 연결할 수 없어요' : e.message;
-      res = { ok: false, msg: sync.lastErr };
-    } finally { syncBusy = false; }
-    saveSync();
-    const st = $('#sync-status');
-    if (st) st.textContent = syncStatus();
-    if (syncAgain) { syncAgain = false; queueSync(); }
-    return res;
+      if(!currentConnection(conn)||(sync.conflict&&!confirmedSha))return res;
+      const content=toB64(JSON.stringify({app:'life-dashboard',version:APP_VERSION,updated:new Date().toISOString(),state:JSON.parse(body)}));
+      const r=await ghFetch(SYNC_FILE,{method:'PUT',body:JSON.stringify({message:`기록 ${today()} ${new Date().toTimeString().slice(0,5)}`,content,...(sha?{sha}:{})})},conn);
+      if(!currentConnection(conn)) return res;
+      if(r.status===409||r.status===422){markConflict();res={ok:false,msg:sync.lastErr};return res;}
+      if(!r.ok)throw Error(syncWhy(r.status));
+      const file=await r.json();
+      if(!currentConnection(conn))return res;
+      if(typeof file?.content?.sha!=='string')throw Error('저장 응답을 확인하지 못했어요. 다시 확인해 주세요.');
+      sync.sha=file.content.sha;sync.lastHash=h;sync.lastOk=new Date().toISOString();sync.lastMode='write';sync.lastErr='';sync.conflict=false;
+      res={ok:true,msg:'비서 저장소에 올렸어요'};
+      return res;
+    }catch(e){
+      if(currentConnection(conn)){sync.lastErr=e instanceof TypeError?'인터넷 연결을 확인해 주세요.':e.message;res={ok:false,msg:sync.lastErr};}
+      return res;
+    }finally{
+      syncBusy=false;saveSync();refreshSyncUi(false);
+      if(syncAgain){syncAgain=false;queueSync();}
+    }
   }
-  function queueSync() {
-    if (!sync.on || !syncReady()) return;
+  function queueSync(){
+    if(localLoadError||!sync.on||sync.conflict||!syncReady())return;
     clearTimeout(syncTimer);
-    syncTimer = setTimeout(() => { syncTimer = null; pushSync(); }, SYNC_WAIT);
+    syncTimer=setTimeout(()=>{syncTimer=null;if(sync.on&&!sync.conflict&&!localLoadError)pushSync(false)},SYNC_WAIT);
+  }
+  async function openRemoteRecovery(mode){
+    if(!syncReady()){toast('비공개 저장소와 토큰을 먼저 확인하세요.');return;}
+    if(syncBusy){toast('저장 작업이 끝난 뒤 다시 시도하세요.');return;}
+    const conn={repo:sync.repo,token:sync.token};
+    try{
+      const remote=await fetchRemoteBackup(conn);
+      if(!currentConnection(conn))return;
+      if(mode==='download'){downloadBlob(JSON.stringify(remote.state,null,2),'나의운영실-원격백업-'+today()+'.json','application/json');toast('원격 백업을 받았어요.');return;}
+      if(mode==='restore'){
+        if(!await ask('원격 백업의 기록을 이 기기로 가져올까요? 현재 기록을 별도 복구 백업으로 보존하고 돈 기록은 그대로 두어요. 자동 올리기는 다시 선택할 때까지 꺼져요.'))return;
+        if(!currentConnection(conn)||syncBusy)return;
+        if(!rescueCurrentRecord())return;
+        clearTimeout(syncTimer);syncTimer=null;sync.on=false;
+        state=merge(defaultState(),remote.state);localLoadError=false;localRawRecovery='';saveWarned=false;applyPendingWeek();rollPeriods();
+        sync.sha=remote.sha;sync.lastHash=syncHash(JSON.stringify(state));sync.lastOk=remote.updated||new Date().toISOString();sync.lastMode='read';sync.conflict=false;sync.lastErr='';sync.on=false;
+        saveSync();save();render();toast('원격 기록을 가져왔어요. 기존 기기 기록도 복구 백업에 남겨 두었어요.');return;
+      }
+      if(mode==='local'){
+        if(!await ask('원격 백업을 이 기기의 복구 백업으로 보존한 뒤 현재 기기 기록을 새 원격 백업으로 저장할까요? 원격 기록이 다시 바뀌면 저장이 중단돼요.'))return;
+        if(!currentConnection(conn)||syncBusy)return;
+        if(!rescueBackup(SYNC_RESCUE_REMOTE,remote.state))return;
+        // 자동 재시도 대신 명시적으로 확인한 원격 SHA에 한 번만 저장
+        const r=await pushSync(true,remote.sha);
+        if(r.ok){sync.on=true;saveSync();queueSync();}
+        render();toast(r.ok?'이 기기 기록으로 연결했어요. 원격 기록도 복구 백업에 보존했어요.':r.msg);
+      }
+    }catch(e){toast(e instanceof TypeError?'인터넷 연결을 확인하세요.':e.message);}
   }
   /* ---------- 비서 제안함: 별도 읽기 전용 파일, 수락만 로컬 상태에 반영 ---------- */
   const INBOX_FILE = 'data/assistant-inbox.json';
@@ -275,12 +391,14 @@
   }
   async function pullAssistantInbox(force = false) {
     if (!syncReady()) { inbox = {items:[], updated:'', loading:false,status:'설정에서 비서 연결을 먼저 확인해 주세요.',repo:''}; renderInboxWhenSafe(force); return; }
-    const repo = sync.repo, request = ++inboxRequest;
+    const repo = sync.repo, conn={repo:sync.repo,token:sync.token}, request = ++inboxRequest;
     if (inbox.repo !== repo) inbox = {items:[],updated:'',loading:false,status:'',repo};
     inbox.loading = true; inbox.status = '제안을 확인하고 있어요…'; renderInboxWhenSafe(force);
     try {
-      const r = await ghFetch(INBOX_FILE, {cache:'no-store'});
-      if (request !== inboxRequest || repo !== sync.repo) return;
+      await verifyPrivateRepo(conn);
+      if(request!==inboxRequest||!currentConnection(conn))return;
+      const r = await ghFetch(INBOX_FILE, {cache:'no-store'},conn);
+      if (request !== inboxRequest || !currentConnection(conn)) return;
       if (r.status === 404) { inbox.items = []; inbox.updated = ''; inbox.status = '아직 제안 파일이 없거나 접근할 수 없어요.'; }
       else {
         if (!r.ok) throw Error(syncWhy(r.status));
@@ -291,14 +409,15 @@
         Object.assign(inbox, data);
         inbox.status = '확인 완료';
       }
-    } catch(e) { if (request === inboxRequest && repo === sync.repo) inbox.status = '새로고침 실패 · ' + (e instanceof TypeError ? '인터넷 연결을 확인해 주세요' : e.message) + (inbox.items.length ? ' (이전 제안)' : ''); }
-    finally { if (request === inboxRequest && repo === sync.repo) { inbox.loading = false; renderInboxWhenSafe(force); } }
+    } catch(e) { if (request === inboxRequest && currentConnection(conn)) inbox.status = '새로고침 실패 · ' + (e instanceof TypeError ? '인터넷 연결을 확인해 주세요' : e.message) + (inbox.items.length ? ' (이전 제안)' : ''); }
+    finally { if (request === inboxRequest && currentConnection(conn)) { inbox.loading = false; renderInboxWhenSafe(force); } }
   }
   const inboxDecision = id => state.operations.decisions.find(x => x.id === id);
   function addOpsCategories() {
     for (const [id, icon, label] of OPS_SYSTEMS) if (!state.cats.some(c => c.id === id)) state.cats.push({id,icon,label});
   }
   function decideInbox(id,status) {
+    if(inbox.loading||inbox.status!=='확인 완료'){toast('최신 제안을 확인한 뒤 처리해 주세요.');return;}
     const p = inbox.repo === sync.repo && syncReady() ? inbox.items.find(x => x.id === id) : null;
     if (!p || (p.expires && p.expires < today())) { toast('지난 제안이에요. 새로고침해 주세요.'); return; }
     const old = inboxDecision(id);
@@ -320,7 +439,7 @@
   }
     // 앱을 닫거나 다른 앱으로 넘어갈 때 기다리던 게 있으면 바로 올림
   document.addEventListener('visibilitychange', () => {
-    if (document.visibilityState === 'hidden' && syncTimer) { clearTimeout(syncTimer); syncTimer = null; pushSync(); }
+    if (document.visibilityState === 'hidden' && syncTimer) { clearTimeout(syncTimer); syncTimer = null; if(sync.on&&!sync.conflict&&!localLoadError)pushSync(false); }
   });
 
   // 기간이 바뀌면(새 분기·새 달·새 주) 지난 내용을 참고용으로 넘기고 비움
@@ -357,8 +476,9 @@
   }
 
   const isStandalone = () => matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
-  const isEmptyState = () => !state.tasks.length && !state.experiments.length
-    && !state.vision.goals.length && !state.vision.y10 && !state.vision.y5 && !state.vision.y3 && !state.vision.y1;
+  const isEmptyState = () => !localLoadError&&!state.tasks.length&&!state.events.length&&!state.experiments.length&&!state.parked.length&&!state.reviews.length
+    && !Object.values(state.ruleLog).some(a=>a?.length) && !state.serials.some(x=>x.eps?.length) && !Object.values(state.operations.focus).some(Boolean)
+    && !state.vision.goals.length&&!Object.values(state.vision.peaks).some(x=>x?.length)&&!state.vision.y10&&!state.vision.y5&&!state.vision.y3&&!state.vision.y1;
   const TRANSFER_TAG = '나의운영실기록:';
 
   /* ---------- 작은 산(이정표) ---------- */
@@ -615,7 +735,7 @@
       <button class="btn block primary">월 계획 저장</button></form></details>
       <details class="card ops-details" ${moneyHistoryOpen?'open':''} data-keep="money-history"><summary>거래 기록 ${entries.length}개</summary>${entries.map(row).join('')||'<p class="muted small">아직 기록 없음</p>'}</details>
       <section class="card"><h3>개인 기록·비서 공유</h3><p class="hint">새로 기록한 거래·메모·잔액은 비서용 GitHub에 자동으로 올라가지 않아요. 원할 때만 이번 달 합계와 예산 목표를 공유해요. 기존 앱 백업과 별개예요.</p>
-      <div class="row"><button class="btn sm" data-act="money-export">돈 기록 백업</button><label class="btn sm"><input type="file" data-money-import accept=".json,application/json" hidden>백업 가져오기</label><button class="btn sm ghost" data-act="money-share" ${!syncReady()||!sync.on?'disabled':''}>월 합계만 비서 공유</button></div>
+      <div class="row"><button class="btn sm" data-act="money-export">돈 기록 백업</button><label class="btn sm"><input type="file" data-money-import accept=".json,application/json" hidden>백업 가져오기</label><button class="btn sm ghost" data-act="money-share"  ${!syncReady()||!sync.on||sync.conflict||moneyWarning||(!entries.length&&!Object.keys(plan).length)?'disabled':''}>월 합계만 비서 공유</button></div>
       ${share?`<p class="hint">공유 기록: ${esc(share.month||'')} 월 합계. 이전 GitHub 커밋은 남을 수 있어요. <button class="btn sm ghost" data-act="money-unshare">앞으로 공유하지 않기</button></p>`:'<p class="hint">아직 월 합계를 공유하지 않았어요.</p>'}
       </section></div>`;
   }
@@ -709,10 +829,12 @@
     let pending=proposals.filter(x=>!(x.expires&&x.expires<t)&&!inboxDecision(x.id));
     let deferred=proposals.filter(x=>!(x.expires&&x.expires<t)&&inboxDecision(x.id)?.status==='deferred');
     const delegated=state.operations.decisions.filter(x=>x.status==='accepted'&&x.owner==='assistant');
-    const item=p=>`<article class="ops-proposal"><div class="row between"><span class="tag">${esc(opsSystem(p.system)[2])} · ${p.owner==='assistant'?'비서에게 맡기기':'내가 실행'}</span>${p.due?`<span class="muted small">제안 마감 ${esc(shortDate(p.due))}</span>`:''}</div><strong>${esc(p.title)}</strong>${p.reason?`<p>${esc(p.reason)}</p>`:''}${p.success?`<p class="hint">완료 기준: ${esc(p.success)}</p>`:''}${p.sourceUrl?`<a href="${esc(p.sourceUrl)}" target="_blank" rel="noopener noreferrer">근거 자료 열기 ↗</a>`:''}<div class="row ops-actions"><button class="btn sm primary" data-act="inbox-accept" data-id="${esc(p.id)}">수락</button><button class="btn sm" data-act="inbox-defer" data-id="${esc(p.id)}">보류</button><button class="btn sm ghost" data-act="inbox-reject" data-id="${esc(p.id)}">거절</button></div></article>`;
+    const locked=inbox.loading||inbox.status!=='확인 완료';
+    const item=p=>`<article class="ops-proposal"><div class="row between"><span class="tag">${esc(opsSystem(p.system)[2])} · ${p.owner==='assistant'?'비서에게 맡기기':'내가 실행'}</span>${p.due?`<span class="muted small">제안 마감 ${esc(shortDate(p.due))}</span>`:''}</div><strong>${esc(p.title)}</strong>${p.reason?`<p>${esc(p.reason)}</p>`:''}${p.success?`<p class="hint">완료 기준: ${esc(p.success)}</p>`:''}${p.sourceUrl?`<a href="${esc(p.sourceUrl)}" target="_blank" rel="noopener noreferrer">근거 자료 열기 ↗</a>`:''}<div class="row ops-actions"><button class="btn sm primary" data-act="inbox-accept" data-id="${esc(p.id)}" ${locked?'disabled':''}>수락</button><button class="btn sm" data-act="inbox-defer" data-id="${esc(p.id)}" ${locked?'disabled':''}>보류</button><button class="btn sm ghost" data-act="inbox-reject" data-id="${esc(p.id)}" ${locked?'disabled':''}>거절</button></div></article>`;
     return `<section class="card ops-card" id="assistant-inbox"><div class="card-head"><h2>🤖 비서 제안함</h2><button class="btn sm ghost" data-act="inbox-refresh" ${inbox.loading?'disabled':''}>${inbox.loading?'확인 중…':'새로고침'}</button></div>
       <p class="hint">${esc(inbox.status)}${inbox.updated?' · '+esc(inbox.updated.slice(0,10)):''}</p>
       ${!syncReady()?'<button class="btn sm" data-act="go-assistant">비서 연결 설정</button>':''}
+      ${locked&&proposals.length?'<p class="hint">이전 제안은 확인만 할 수 있어요. 최신 제안을 새로고침해 주세요.</p>':''}
       ${pending.length?item(pending[0]):'<p class="muted small">새 제안 없음</p>'}${pending.length>1?`<details class="ops-details"><summary>다른 제안 ${pending.length-1}개</summary>${pending.slice(1).map(item).join('')}</details>`:''}
       ${deferred.length?`<details class="ops-details"><summary>보류한 제안 ${deferred.length}개</summary>${deferred.map(item).join('')}</details>`:''}
       ${delegated.length?`<details class="ops-details"><summary>비서에게 맡긴 요청 ${delegated.length}개</summary>${delegated.slice().reverse().map(d=>`<p class="ops-line">${esc(d.title)} <span class="muted small">요청 수락 · ${esc(d.date)}</span></p>`).join('')}</details>`:''}
@@ -950,7 +1072,9 @@
     const t = today();
     let y = Number(t.slice(0, 4));
     let d = `${y}-${pad(mo)}-${pad(da)}`;
+    if(!validDate(d))return null;
     if (daysBetween(t, d) < -30) d = `${y + 1}-${pad(mo)}-${pad(da)}`; // 한참 지난 날짜면 내년
+    if(!validDate(d))return null;
     const rest = text.replace(m[0], ' ').replace(/\s{2,}/g, ' ').trim();
     return { due: d, text: rest || text };
   }
@@ -1117,7 +1241,7 @@
     const day = state.events.filter((e) => evVisible(e) && e.start <= calSel && evEnd(e) >= calSel).sort(evSort);
     const hol = holOf(calSel);
     // 고른 날의 할 일 = 그날로 넣은 일 + 마감이 그날인 일 + 그날 끝낸 일
-    const inDay = (x) => x.day === calSel || x.due === calSel;
+    const inDay = (x) => x.day === calSel || x.due === calSel || state.operations.focus[calSel]===x.id;
     const byDue = (a, b) => (a.due || '9999').localeCompare(b.due || '9999');
     const dayTasks = state.tasks.filter((x) => inDay(x) || (x.done && x.doneDate === calSel)).sort((a, b) => a.done - b.done || byDue(a, b));
     const openLeft = dayTasks.filter((x) => !x.done).length;
@@ -1130,6 +1254,9 @@
     const unDay = (x) => (!x.done && x.day === calSel && x.due !== calSel ? `<button type="button" class="btn sm ghost" data-act="task-unday" data-id="${x.id}" title="${who} 할 일에서 빼기">빼기</button>` : ' ');
     const filtered = !cv.holidays || !cv.due || cv.hiddenColors.length > 0;
     return `<div class="stack">
+      ${isStandalone() && isEmptyState() ? `<section class="card accent"><h2>사파리에서 쓰던 기록이 안 보이나요?</h2>
+        <p class="muted" style="margin-top:4px">아이폰은 홈 화면 앱과 사파리가 기록을 따로 저장해요. 지워진 게 아니에요. 사파리에서 <b>설정 → 📋 기록 복사하기</b>를 누른 뒤, 여기서 붙여넣으면 옮겨져요.</p>
+        <button class="btn primary sm" style="margin-top:8px" data-act="go-transfer">옮기는 방법 보기</button></section>` : ''}
       ${reminderPanel()}
       <div class="cal-head">
         <button class="btn sm ghost" data-act="cal-prev" aria-label="이전 달">‹</button>
@@ -1607,7 +1734,16 @@
           <button class="btn primary" data-act="sync-now">지금 올리기 · 연결 확인</button>
           <button class="btn ghost danger" id="sync-clear" data-act="sync-clear" ${sync.token || sync.repo ? '' : 'hidden'}>연결 끊기</button>
         </div>
-        <p class="hint" id="sync-status">${esc(syncStatus())}</p>
+        <p class="hint" id="sync-status" role="status">${esc(syncStatus())}</p>
+        <div id="sync-recovery" class="sync-recovery" ${sync.conflict?'':'hidden'}>
+          <p><b>두 기록을 먼저 백업해 주세요.</b> 충돌 중에는 자동으로 올리지 않아요.</p>
+          <div class="row"><button class="btn sm" data-act="export">내 기기 기록 백업</button><button class="btn sm" data-act="sync-remote-download">원격 백업 받기</button></div>
+          <div class="row" style="margin-top:8px"><button class="btn sm" data-act="sync-remote-restore">원격 기록 가져오기</button><button class="btn sm" data-act="sync-local-select">이 기기 기록을 백업으로 선택</button></div>
+        </div>
+        <details class="ops-details"><summary>백업 복구 도구</summary><div class="row"><button class="btn sm" data-act="sync-remote-download">원격 백업 받기</button><button class="btn sm" data-act="sync-remote-restore">원격 기록 가져오기</button></div>
+        ${readRescue(SYNC_RESCUE_LOCAL)?'<button class="btn sm ghost" data-act="sync-rescue-local">복구 전 기기 기록 받기</button>':''}
+        ${readRescue(SYNC_RESCUE_REMOTE)?'<button class="btn sm ghost" data-act="sync-rescue-remote">이전 원격 기록 받기</button>':''}
+        </details>
         <details style="margin-top:8px"><summary class="muted small">저장소와 토큰 만드는 법</summary>
           <ol class="guide-steps">
             <li>GitHub에서 새 저장소를 만들어요. <b>Private</b>로 하고 <b>Add a README</b>를 체크해요. (이름 예: life-dashboard-data)</li>
@@ -1648,7 +1784,7 @@
       <section class="card">
         <div class="card-head"><h2>🧹 초기화</h2></div>
         <p class="muted small">모든 기록을 지우고 처음부터 시작해요. 되돌릴 수 없어요.</p>
-        <button class="btn danger" data-act="reset" style="margin-top:10px">전부 지우기</button>
+        <button class="btn danger" data-act="reset" style="margin-top:10px">이 기기 운영 기록 초기화 (돈 제외)</button>
       </section>
     </div>`;
   }
@@ -1670,7 +1806,8 @@
     rollPeriods();
     const d = new Date();
     $('#today-label').textContent = `${d.getFullYear()}년 ${d.getMonth() + 1}월 ${d.getDate()}일 ${DAYS[d.getDay()]}요일`;
-    $('#app').innerHTML = TABS[tab]();
+    const warning=localLoadError?`<section class="card sync-recovery" role="alert"><h2>기존 기록 보호 중</h2><p>이 기기에 저장된 기록을 읽지 못했어요. 원본이 덮어쓰이지 않도록 저장과 동기화를 중단했어요. 먼저 원본을 백업하거나 정상 백업을 복구해 주세요.</p><div class="row"><button class="btn sm" data-act="export">기존 원본 백업</button><button class="btn sm" data-act="go" data-to="settings">복구 설정</button></div></section>`:'';
+    $('#app').innerHTML = warning+TABS[tab]();
     document.querySelectorAll('.tabs button').forEach((b) => b.classList.toggle('on', b.dataset.tab === tab));
     if (focusSel) { const el = $(focusSel); if (el) { for(let p=el.parentElement;p;p=p.parentElement)if(p.tagName==='DETAILS')p.open=true; el.focus(); } }
     document.querySelectorAll('.grow-text, .exp-text').forEach(autoGrow);
@@ -1781,14 +1918,14 @@
         downloadBlob(JSON.stringify(data,null,2),'돈관리-백업-'+today()+'.json','application/json');return;
       }
       case 'money-share': {
-        if(!syncReady()||!sync.on)return;
+        if(!syncReady()||!sync.on||sync.conflict||moneyWarning||(!moneyCount(moneyMonth)&&!Object.keys(money.plans[moneyMonth]||{}).length))return;
         if(!await ask('선택한 달의 수입·고정비·생활비·이자·상환·저축·투자 합계와 예산 목표만 비공개 비서 저장소에 올릴까요? 거래별 메모와 잔액은 제외하며 GitHub 이전 기록이 남을 수 있어요.'))return;
         const m=moneyMonth;state.operations.moneySummary={month:m,actual:moneyActual(m),plan:{...(money.plans[m]||{})},updated:new Date().toISOString()};
         save();toast('합계를 공유 대기 중이에요. 비서 연결 상태에서 업로드를 확인하세요.');render();return;
       }
       case 'money-unshare': {
         if(!await ask('앞으로 비서용 합계를 포함하지 않을까요? 기존 GitHub 커밋은 남을 수 있어요.'))return;
-        state.operations.moneySummary=null;save();render();toast('앞으로 합계를 공유하지 않아요.');return;
+        state.operations.moneySummary=null;save();render();toast('앞으로 합계를 공유하지 않아요. 원격 합계는 다음 정상 동기화 전까지 남을 수 있어요.');return;
       }
       case 'cal-prev': case 'cal-next': {
         const [cy, cm] = calMonth.split('-').map(Number);
@@ -2027,12 +2164,23 @@
         break;
       }
       case 'go-transfer': go('settings'); $('#transfer')?.scrollIntoView({ block: 'start' }); return;
+      case 'sync-remote-download': await openRemoteRecovery('download'); return;
+      case 'sync-remote-restore': await openRemoteRecovery('restore'); return;
+      case 'sync-local-select': await openRemoteRecovery('local'); return;
+      case 'sync-rescue-local': case 'sync-rescue-remote': {
+        const r=readRescue(el.dataset.act==='sync-rescue-local'?SYNC_RESCUE_LOCAL:SYNC_RESCUE_REMOTE);
+        if(typeof r?.raw==='string')downloadBlob(r.raw,'나의운영실-원본복구백업-'+today()+'.json','application/json');
+        else if(r?.state)downloadBlob(JSON.stringify(r.state,null,2),'나의운영실-복구백업-'+today()+'.json','application/json');
+        else toast('저장된 복구 백업이 없어요.');
+        return;
+      }
       case 'sync-now': {
         syncApplyInputs();
         if (!syncReady()) { refreshSyncUi(); toast('저장소와 토큰을 먼저 넣어 주세요'); return; }
         el.disabled = true; el.textContent = '올리는 중…';
         const r = await pushSync(true);
         if (r.ok && !sync.on) { sync.on = true; saveSync(); }
+        if(r.ok&&syncHash(JSON.stringify(state))!==sync.lastHash)queueSync();
         toast(r.ok ? '✅ 비서 저장소에 올렸어요' : `⚠️ ${r.msg}`);
         render();
         if (r.ok) pullAssistantInbox();
@@ -2041,7 +2189,7 @@
       case 'sync-clear': {
         if (!await ask('연결을 끊을까요? 이 폰에 저장된 토큰이 지워져요. (저장소의 파일은 그대로 남아요)')) return;
         clearTimeout(syncTimer); syncTimer = null;
-        sync = { on: false, repo: '', token: '' };
+        sync = { on: false, repo: '', token: '', conflict:false };
         inboxRequest++; inbox = {items:[],updated:'',loading:false,status:'연결이 끊겨 있어요.',repo:''};
         try { localStorage.removeItem(SYNC_KEY); } catch (e) { /* 무시 */ }
         toast('연결을 끊었어요');
@@ -2142,9 +2290,11 @@
       case 'week-shift': statOpen = null; reviewWeek = addDays(reviewWeek, num(el.dataset.n)); render(); return;
       case 'export': return exportData();
       case 'reset':
-        if (!await ask('정말 모든 기록을 지울까요? 되돌릴 수 없어요.')) return;
-        state = defaultState();
-        toast('처음 상태로 돌아왔어요');
+        if (!await ask('이 기기의 일정·할 일·목표 등 운영 기록을 지울까요? 돈 기록과 원격 백업은 그대로 둡니다. 복구용 사본을 이 기기에 남기고 자동 올리기를 중지합니다.')) return;
+        if(!rescueCurrentRecord())return;
+        if(syncReady()){markConflict('이 기기 운영 기록을 초기화했어요. 원격 백업을 가져오거나 이 기기 기록을 명시적으로 선택하세요.');saveSync();}
+        state=defaultState();localLoadError=false;localRawRecovery='';saveWarned=false;
+        toast('이 기기 운영 기록을 초기화했어요. 돈 기록과 원격 백업은 유지돼요.');
         break;
       default: return;
     }
@@ -2173,8 +2323,8 @@
     }
     if (el.dataset.syncOn !== undefined) {
       syncApplyInputs();
-      if (el.checked && !syncReady()) { el.checked = false; refreshSyncUi(); toast('저장소와 토큰을 먼저 넣어 주세요'); return; }
-      sync.on = el.checked; saveSync(); refreshSyncUi(true);
+      if (el.checked && (!syncReady()||sync.conflict)) { el.checked = false; refreshSyncUi(true); toast(sync.conflict?'백업 충돌을 먼저 해결해 주세요.':'저장소와 토큰을 먼저 넣어 주세요'); return; }
+      sync.on = el.checked; if(!sync.on){clearTimeout(syncTimer);syncTimer=null;} saveSync(); refreshSyncUi(true);
       if (sync.on) queueSync();
       return;
     }
@@ -2456,9 +2606,10 @@
       // 다음 주 핵심 → 비전 탭 '이번 주'
       const target = addDays(reviewWeek, 7);
       const w = state.vision.week;
-      if (next.some(Boolean)) {
-        if (target === weekStart()) { w.key = target; w.items = next; }
-        else if (target > weekStart()) { w.pending = { key: target, items: next }; }
+      if(target===weekStart()){w.key=target;w.items=next;}
+      else if(target>weekStart()){
+        if(next.some(Boolean))w.pending={key:target,items:next};
+        else if(w.pending?.key===target)delete w.pending;
       }
       toast('📝 리뷰 저장! 다음 주 핵심이 비전 탭으로 넘어가요');
     }
@@ -2483,17 +2634,28 @@
     let data;
     try {
       data = JSON.parse(body.slice(body.indexOf('{'), body.lastIndexOf('}') + 1));
-      if (!data || typeof data !== 'object' || !('tasks' in data)) throw new Error('bad');
+      if(!validateMainRecord(data))throw Error('bad');
     } catch (err) { toast('기록을 읽을 수 없어요. 📋 기록 복사하기로 복사한 글 전체인지 확인해 주세요'); return; }
-    if (!await ask('지금 이 화면의 기록을 복사해 온 기록으로 바꿀까요?')) return;
-    state = merge(defaultState(), data);
-    save();
-    render();
-    toast('📥 기록을 옮겼어요');
+    await replaceLocalFromBackup(data,'복사해 온 기록');
+  }
+
+  async function replaceLocalFromBackup(data,label) {
+    if(!validateMainRecord(data)){toast('기록 형식을 확인할 수 없어요. 원본을 유지했어요.');return;}
+    let next;
+    try{next=merge(defaultState(),data);}catch{toast('기록 형식을 확인할 수 없어요. 원본을 유지했어요.');return;}
+    if(!await ask(label+' 내용으로 이 기기 기록을 바꿀까요? 기존 기록은 복구 사본으로 남기고, 돈 기록과 원격 백업은 변경하지 않아요.'))return;
+    if(!rescueCurrentRecord())return;
+    if(syncReady()){markConflict('백업으로 이 기기 기록을 바꿨어요. 자동 올리기 전에 원격 백업과 비교해 주세요.');saveSync();}
+    localLoadError=false;localRawRecovery='';saveWarned=false;state=next;save();render();toast('기록을 가져왔어요. 이전 기기 기록도 복구 백업으로 남겼어요.');
   }
 
   /* ---------- 백업 ---------- */
   function exportData() {
+    if(localLoadError){
+      if(localRawRecovery){downloadBlob(localRawRecovery,'나의운영실-원본복구-'+today()+'.json','application/json');toast('기존 원본을 백업했어요.');}
+      else toast('이 기기 원본을 읽을 수 없어요. 원격 백업을 확인해 주세요.');
+      return;
+    }
     const blob = new Blob([JSON.stringify(state, null, 2)], { type: 'application/json' });
     const a = document.createElement('a');
     a.href = URL.createObjectURL(blob);
@@ -2511,12 +2673,8 @@
     reader.onload = async () => {
       try {
         const data = JSON.parse(reader.result);
-        if (!data || typeof data !== 'object' || !('tasks' in data)) throw new Error('bad');
-        if (!await ask('지금 기록을 백업 파일 내용으로 바꿀까요?')) return;
-        state = merge(defaultState(), data);
-        save();
-        render();
-        toast('⬆️ 가져오기 완료');
+        if(!validateMainRecord(data))throw Error('bad');
+        await replaceLocalFromBackup(data,'백업 파일');
       } catch (err) {
         toast('이 파일은 읽을 수 없어요');
       }
@@ -2553,11 +2711,13 @@
   document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible')checkReminders();});
 
   // 탭을 켜둔 채 날짜·시간이 바뀌면 화면 갱신 (2~5시 알림 포함)
-  let lastStamp = today() + new Date().getHours();
+  let lastDay=today(), lastStamp = lastDay + new Date().getHours();
   setInterval(() => {
     const stamp = today() + new Date().getHours();
     if (stamp !== lastStamp && !$('#dlg').hasAttribute('open') && !document.activeElement?.matches('input, textarea, select')) {
-      lastStamp = stamp;
+      const nowDay=today();
+      if(lastDay!==nowDay&&calSel===lastDay){calSel=nowDay;calMonth=monthKey(nowDay);}
+      lastDay=nowDay;lastStamp=stamp;
       applyPendingWeek();
       render();
     }

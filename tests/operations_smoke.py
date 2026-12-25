@@ -20,6 +20,7 @@ with sync_playwright() as p:
   requests.append((req.method,req.url))
   headers={'Access-Control-Allow-Origin':'*','Access-Control-Allow-Headers':'*','Access-Control-Allow-Methods':'GET, OPTIONS, PUT'}
   if req.method=='OPTIONS': return route.fulfill(status=204,headers=headers)
+  if req.url.endswith('/repos/test/private'): return route.fulfill(status=200,headers=headers,json={'private':True,'visibility':'private'})
   if req.url.endswith('/data/assistant-inbox.json') and req.method=='GET': return route.fulfill(status=200,headers=headers,json={'encoding':'base64','content':base64.b64encode(json.dumps(fixture,ensure_ascii=False).encode()).decode()})
   return route.fulfill(status=404,headers=headers,json={'message':'not found'})
  page.route('https://api.github.com/**',mock)
