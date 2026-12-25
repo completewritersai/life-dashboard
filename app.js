@@ -3,7 +3,7 @@
 
   /* ---------- 기본 도구 ---------- */
   const KEY = 'life-dashboard-v1';
-  const APP_VERSION = '2026.12.25.3'; // 올릴 때마다 version.json 과 index.html 의 ?v= 도 같이 바꿈
+  const APP_VERSION = '2026.12.25.4'; // 올릴 때마다 version.json 과 index.html 의 ?v= 도 같이 바꿈
   const $ = (s, el = document) => el.querySelector(s);
   const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const uid = () => Math.random().toString(36).slice(2, 9) + Date.now().toString(36).slice(-4);
@@ -84,7 +84,7 @@
     structure: DEFAULT_STRUCTURE(),               // 올해의 큰 구조
     parked: [],                                   // 보류함 [{id, text, note, created}]
     reviews: [],
-    operations: { focus: {}, recovery: {}, decisions: [], moneySummary: null },
+    operations: { focus: {}, recovery: {}, decisions: [], moneySummary: null, journey: [] },
   });
 
   function merge(base, data) {
@@ -119,7 +119,8 @@
       focus: op.focus && typeof op.focus === 'object' && !Array.isArray(op.focus) ? op.focus : {},
       recovery: op.recovery && typeof op.recovery === 'object' && !Array.isArray(op.recovery) ? op.recovery : {},
       decisions: Array.isArray(op.decisions) ? op.decisions.filter(d => d && typeof d.id === 'string') : [],
-      moneySummary: op.moneySummary && typeof op.moneySummary === 'object' && !Array.isArray(op.moneySummary) ? op.moneySummary : null
+      moneySummary: op.moneySummary && typeof op.moneySummary === 'object' && !Array.isArray(op.moneySummary) ? op.moneySummary : null,
+      journey: Array.isArray(op.journey) ? op.journey : []
     };
     if (!out.vision.climbInit) {
       Object.values(out.vision.peaks).forEach((list) => { const first = (list || []).find((pk) => !pk.done); if (first) first.climbing = true; });
@@ -135,6 +136,11 @@
 
   const plainRecord = x => !!x&&typeof x==='object'&&!Array.isArray(x);
   const validRecordId = x => plainRecord(x)&&(!('id' in x)||(typeof x.id==='string'&&/^[A-Za-z0-9_-]{1,128}$/.test(x.id)));
+  const validJourneyDate = d => typeof d === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(d) && !Number.isNaN(Date.parse(d)) && new Date(d).toISOString().slice(0,10) === d;
+  const validJourneyRecord = r => validRecordId(r) && typeof r.id === 'string' && validJourneyDate(r.date)
+    && typeof r.action === 'string' && !!r.action.trim() && r.action.length <= 160
+    && typeof r.feeling === 'string' && r.feeling.length <= 500
+    && (r.minutes === null || (Number.isInteger(r.minutes) && r.minutes >= 1 && r.minutes <= 1440));
   function validateMainRecord(d) {
     if(!plainRecord(d)||!Array.isArray(d.tasks)||!d.tasks.every(validRecordId))return false;
     for(const k of ['events','experiments','cats','serials','parked','reviews'])if(k in d&&(!Array.isArray(d[k])||!d[k].every(validRecordId)))return false;
@@ -149,6 +155,7 @@
     if(d.rules!==undefined&&(!plainRecord(d.rules)||Object.values(d.rules).some(x=>!Array.isArray(x)||!x.every(validRecordId))))return false;
     if(d.tasks.some(x=>['day','due','doneDate'].some(k=>x[k]!=null&&x[k]!==''&&(typeof x[k]!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(x[k])))))return false;
     if(d.events?.some(e=>e.end&&(typeof e.end!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(e.end))||e.time&&(typeof e.time!=='string'||!/^([01]\d|2[0-3]):[0-5]\d$/.test(e.time))))return false;
+    if(d.operations?.journey!==undefined && (!Array.isArray(d.operations.journey)||!d.operations.journey.every(validJourneyRecord)||new Set(d.operations.journey.map(r=>r.id)).size!==d.operations.journey.length))return false;
     if(d.ruleLog!==undefined&&(!plainRecord(d.ruleLog)||Object.values(d.ruleLog).some(x=>!Array.isArray(x))))return false;
     return true;
   }
@@ -171,10 +178,11 @@
   let state = load();
   let saveWarned = false;
   function save() {
-    if(localLoadError){if(!saveWarned){toast('기존 기록을 보호하기 위해 저장이 중지됐어요. 백업 복구를 먼저 확인해 주세요.');saveWarned=true;}return;}
+    if(localLoadError){if(!saveWarned){toast('기존 기록을 보호하기 위해 저장이 중지됐어요. 백업 복구를 먼저 확인해 주세요.');saveWarned=true;}return false;}
     try { localStorage.setItem(KEY, JSON.stringify(state)); }
-    catch (e) { if (!saveWarned) { toast('저장이 안 돼요. 설정 → 내보내기로 백업해 주세요.'); saveWarned = true; } }
+    catch (e) { if (!saveWarned) { toast('저장이 안 돼요. 설정 → 내보내기로 백업해 주세요.'); saveWarned = true; } return false; }
     queueSync();
+    return true;
   }
 
   /* ---------- 🤖 비서 연결: 기록을 내 비공개 GitHub 저장소에 자동으로 올림 ---------- */
@@ -478,7 +486,7 @@
   const isStandalone = () => matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
   const isEmptyState = () => !localLoadError&&!state.tasks.length&&!state.events.length&&!state.experiments.length&&!state.parked.length&&!state.reviews.length
     && !Object.values(state.ruleLog).some(a=>a?.length) && !state.serials.some(x=>x.eps?.length) && !Object.values(state.operations.focus).some(Boolean)
-    && !state.vision.goals.length&&!Object.values(state.vision.peaks).some(x=>x?.length)&&!state.vision.y10&&!state.vision.y5&&!state.vision.y3&&!state.vision.y1;
+    && !state.operations.journey.length && !state.vision.goals.length&&!Object.values(state.vision.peaks).some(x=>x?.length)&&!state.vision.y10&&!state.vision.y5&&!state.vision.y3&&!state.vision.y1;
   const TRANSFER_TAG = '나의운영실기록:';
 
   /* ---------- 작은 산(이정표) ---------- */
@@ -823,6 +831,40 @@
       <p class="hint">밀린 일 때문에 운동·식사·수면·휴식을 줄이지 않아요.</p>
       </section>`;
   }
+  /* ---------- 나를 알아가는 여정: 의무나 완료 점수 없이 남기는 실제 경험 ---------- */
+  const journeyList = () => state.operations.journey.slice().reverse().sort((a,b)=>b.date.localeCompare(a.date));
+  const journeyFind = id => state.operations.journey.find(r=>r.id===id);
+  const journeyRow = r => `<button type="button" class="journey-row" data-act="journey-edit" data-id="${esc(r.id)}"><span class="journey-date">${r.date.slice(0,4)}년 ${esc(shortDate(r.date))}${r.minutes?' · '+r.minutes+'분':''}</span><strong>${esc(r.action)}</strong>${r.feeling?`<span class="journey-feeling">${esc(r.feeling)}</span>`:''}<span class="muted small">기록 열기 ›</span></button>`;
+  let journeyHistoryOpen = false;
+  document.addEventListener('toggle',e=>{if(e.target.dataset?.keep==='journey-history')journeyHistoryOpen=e.target.open;},true);
+  function journeyCard() {
+    const t=today();
+    const upcoming=state.events.filter(e=>e.personal===true&&evEnd(e)>=t&&e.start<=addDays(t,7)).sort((a,b)=>a.start.localeCompare(b.start)||evSort(a,b));
+    const records=journeyList();
+    return `<section class="card journey-card" id="journey"><div class="card-head"><h2>🌱 나를 알아가는 여정</h2></div>
+      <p class="hint">성과나 돈과 상관없이, 오직 나를 위한 시간. 하고 싶은 게 없으면 쉬어도 괜찮아요.</p>
+      ${upcoming.length?upcoming.slice(0,3).map(e=>`<p class="journey-upcoming">♡ ${esc(shortDate(e.start))}${e.time?' '+esc(e.time):''} · ${esc(e.title)}</p>`).join(''):'<p class="muted small">가까운 나만의 일정이 없어요. 마음이 끌릴 때 추가해도 돼요.</p>'}
+      <div class="row journey-actions"><button class="btn sm" data-act="journey-plan" data-d="${t}">♡ 나만의 시간 잡기</button><button class="btn sm primary" data-act="journey-add" data-d="${t}">+ 경험 기록</button></div>
+      ${records.length?`<h3>마음에 남은 순간</h3>${records.slice(0,2).map(journeyRow).join('')}${records.length>2?`<details class="ops-details" data-keep="journey-history" ${journeyHistoryOpen?'open':''}><summary>지난 기록 더 보기</summary>${records.slice(2).map(journeyRow).join('')}</details>`:''}`:'<p class="hint">산책, 책, 새로운 음식, 아무것도 하지 않은 시간도 천천히 쌓아가요.</p>'}
+      <p class="hint">기록은 기존 기기 기록과 백업에 포함돼요. 비서 동기화를 켠 경우 비공개 저장소에도 포함되니 민감한 내용은 생략해도 돼요.</p>
+    </section>`;
+  }
+  function openJourney(id,d) {
+    const r=id?journeyFind(id):{date:d||today(),action:'',minutes:null,feeling:''};
+    if(!r||localLoadError)return;
+    const dlg=$('#dlg');
+    dlg.innerHTML=`<form class="dlg" data-form="journey" data-id="${esc(id||'')}">
+      <h2>${id?'마음에 남은 순간 고치기':'🌱 나만의 순간 기록'}</h2>
+      <p class="hint">무엇을 했는지, 마음에 어떤 느낌이 남았는지. 짧게 한 줄이어도 괜찮아요.</p>
+      <label class="field"><span>날짜</span><input name="date" type="date" value="${esc(r.date)}" max="${today()}" required></label>
+      <label class="field"><span>나를 위해 한 행동</span><input name="action" value="${esc(r.action)}" maxlength="160" placeholder="예: 아무 목적 없이 동네 산책" required></label>
+      <label class="field"><span>내가 보낸 시간 (분 · 선택)</span><input name="minutes" type="number" inputmode="numeric" min="1" max="1440" step="1" value="${r.minutes??''}" placeholder="모르면 비워도 돼요"></label>
+      <label class="field"><span>어떤 느낌이었어? 또 하고 싶어? (선택)</span><textarea name="feeling" maxlength="500" placeholder="예: 바람 냄새가 좋았고 마음이 편해졌다.">${esc(r.feeling)}</textarea></label>
+      <p class="hint">점수·목표·완료 체크는 없어요. 기존 비공개 백업에 함께 저장돼요.</p>
+      <div class="row end">${id?`<button type="button" class="btn ghost danger" data-act="journey-delete" data-id="${esc(id)}" style="margin-right:auto">삭제</button>`:''}<button type="button" class="btn ghost" data-close>취소</button><button class="btn primary">기록 저장</button></div>
+    </form>`;
+    openDlg(dlg);
+  }
   function assistantInboxCard() {
     const t=today();
     const proposals = inbox.repo === sync.repo && syncReady() ? inbox.items : [];
@@ -869,6 +911,7 @@
 
     return `<div class="stack">
       ${operationsTodayCard()}
+      ${journeyCard()}
       ${reminderPanel(false)}
       ${showOnboard ? `<section class="card accent">
         <div class="card-head"><h2>👋 처음 시작하기</h2><button class="icon-btn" data-act="dismiss-onboard" aria-label="닫기">✕</button></div>
@@ -1215,18 +1258,19 @@
     const dayBtns = days.map((d, i) => {
       const h = holOf(d);
       const due = state.calView.due ? state.tasks.filter((x) => !x.done && x.due === d).length : 0; // 마감이 이 날인 안 끝낸 할 일
+      const hasJourney=state.operations.journey.some(r=>r.date===d);
       const cls = ['cd', d.slice(0, 7) !== mk && 'out', (i === 6 || h) && 'red', d === t && 'today', d === calSel && 'sel'].filter(Boolean).join(' ');
-      return `<button type="button" class="${cls}" data-act="cal-day" data-d="${d}" style="grid-column:${i + 1};grid-row:1/-1" aria-label="${shortDate(d)}${h ? ' ' + esc(h) : ''}${due ? ` 마감 할 일 ${due}개` : ''}"><span class="cd-n">${Number(d.slice(8))}</span>${h ? `<span class="cd-h">${esc(h)}</span>` : ''}${due ? `<i class="cd-dot ${d < t ? 'late' : ''}"></i>` : ''}</button>`;
+      return `<button type="button" class="${cls}" data-act="cal-day" data-d="${d}" style="grid-column:${i + 1};grid-row:1/-1" aria-label="${shortDate(d)}${h ? ' ' + esc(h) : ''}${due ? ` 마감 할 일 ${due}개` : ''}${hasJourney?' 나만의 순간 기록 있음':''}"><span class="cd-n">${Number(d.slice(8))}${hasJourney?'<span class="cd-journey" aria-hidden="true">♡</span>':''}</span>${h ? `<span class="cd-h">${esc(h)}</span>` : ''}${due ? `<i class="cd-dot ${d < t ? 'late' : ''}"></i>` : ''}</button>`;
     }).join('');
     const items = placed.map(({ e, kind, c0, c1, L }) => (kind === 'chip'
-      ? `<span class="cchip c${evc(e)}" style="grid-column:${c0 + 1};grid-row:${2 + L}">${esc(e.title)}</span>`
-      : `<div class="cbar c${evc(e)} ${kind === 'fill' ? 'fill' : ''} ${e.start < ws ? 'ol' : ''} ${evEnd(e) > we ? 'or' : ''}" style="grid-column:${c0 + 1}/${c1 + 2};grid-row:${2 + L}"><span class="cb-line"></span><span class="cb-t">${esc(e.title)}</span></div>`)).join('');
+      ? `<span class="cchip c${evc(e)}" style="grid-column:${c0 + 1};grid-row:${2 + L}">${e.personal===true?'♡ ':''}${esc(e.title)}</span>`
+      : `<div class="cbar c${evc(e)} ${kind === 'fill' ? 'fill' : ''} ${e.start < ws ? 'ol' : ''} ${evEnd(e) > we ? 'or' : ''}" style="grid-column:${c0 + 1}/${c1 + 2};grid-row:${2 + L}"><span class="cb-line"></span><span class="cb-t">${e.personal===true?'♡ ':''}${esc(e.title)}</span></div>`)).join('');
     const mores = hidden.map((n, i) => (n ? `<span class="cmore" style="grid-column:${i + 1};grid-row:${2 + MAXL}">+${n}</span>` : '')).join('');
     return `<div class="cweek" style="grid-template-rows:${rows}">${dayBtns}${items}${mores}</div>`;
   }
 
   const evMeta = (e) => (evEnd(e) > e.start ? `${shortDate(e.start)} ~ ${shortDate(evEnd(e))} · ${daysBetween(e.start, evEnd(e)) + 1}일` : (e.time || '하루 종일'));
-  const evRow = (e) => `<button type="button" class="ev-row" data-act="ev-edit" data-id="${e.id}"><i class="ev-dot c${evc(e)}"></i><span class="grow"><b>${esc(e.title)}</b><small class="muted">${evMeta(e)}${colorName(evc(e)) ? ` · ${esc(colorName(evc(e)))}` : ''}</small></span><span class="muted">›</span></button>`;
+  const evRow = (e) => `<button type="button" class="ev-row" data-act="ev-edit" data-id="${e.id}"><i class="ev-dot c${evc(e)}"></i><span class="grow"><b>${e.personal===true?'♡ ':''}${esc(e.title)}</b><small class="muted">${evMeta(e)}${e.personal===true?' · 나만의 시간':''}${colorName(evc(e)) ? ` · ${esc(colorName(evc(e)))}` : ''}</small></span><span class="muted">›</span></button>`;
 
   function renderCal() {
     const t = today();
@@ -1279,6 +1323,11 @@
         <div class="card-head"><h2>${shortDate(calSel)}${calSel === t ? ' · 오늘' : ''}</h2><button class="btn sm primary" data-act="ev-add" data-d="${calSel}">+ 일정 추가</button></div>
         ${hol ? `<p class="cal-hol">🎉 ${esc(hol)}</p>` : ''}
         ${day.length ? day.map(evRow).join('') : '<p class="muted small day-none">일정이 없어요</p>'}
+        <div class="journey-day">
+          <div class="card-head"><h3>🌱 나만의 시간</h3></div>
+          <div class="row journey-actions"><button class="btn sm" data-act="journey-plan" data-d="${calSel}">♡ 시간 잡기</button>${calSel<=t?`<button class="btn sm" data-act="journey-add" data-d="${calSel}">+ 경험 기록</button>`:''}</div>
+          ${journeyList().filter(r=>r.date===calSel).map(journeyRow).join('')}
+        </div>
         <div class="day-tasks">
           <div class="card-head"><h3>✅ ${who} 할 일</h3><span class="muted">${openLeft ? `${openLeft}개 남음` : ''}</span></div>
           <form class="add-task" data-form="task" data-day="${calSel}">
@@ -1308,12 +1357,13 @@
   }
 
   // 일정 추가·고치기 창
-  function openEvent(id, d) {
-    const e = (id && findEv(id)) || { title: '', start: d, end: '', time: '', color: 0, shape: 'arrow' };
+  function openEvent(id, d, personal=false) {
+    const e = (id && findEv(id)) || { title: '', start: d, end: '', time: '', color: personal?5:0, shape: 'arrow', personal, ...(personal?{reminder:-1}:{}) };
     const dlg = $('#dlg');
     dlg.innerHTML = `<form class="dlg" data-form="event" data-id="${id || ''}">
-      <h2>${id ? '일정 고치기' : '📅 일정 추가'}</h2>
-      <label class="field"><span>제목</span><input name="title" value="${esc(e.title)}" placeholder="예: 대본 수정" autocomplete="off" required></label>
+      <h2>${id ? '일정 고치기' : personal?'♡ 나만의 시간 잡기':'📅 일정 추가'}</h2>
+      <label class="field"><span>제목</span><input name="title" value="${esc(e.title)}" placeholder="${personal?'예: 좋아하는 카페에서 책 읽기':'예: 대본 수정'}" autocomplete="off" required></label>
+      <label class="fl"><input type="checkbox" name="personal" ${e.personal===true?'checked':''}><span>♡ 나만을 위한 시간 (업무 할 일과 별개)</span></label>
       <div class="grid2 ev-dates">
         <label class="field"><span>시작</span><input type="date" name="start" value="${esc(e.start)}" required></label>
         <label class="field"><span>끝나는 날</span><input type="date" name="end" value="${esc(e.end || '')}"></label>
@@ -1645,6 +1695,10 @@
         }).join('')||'<p class="muted small">운영판에 기록하면 여기에 모여요.</p>'}
         <p class="hint">기록이 없는 날은 실패가 아니에요.</p>
       </section>
+      <section class="card journey-card"><div class="card-head"><h2>🌱 이번 주 나만의 순간</h2></div>
+        <p class="hint">마음이 끌렸던 순간을 돌아봐요. 기록이 없어도 괜찮아요.</p>
+        ${journeyList().filter(r=>r.date>=ws&&r.date<=addDays(ws,6)).map(journeyRow).join('')}
+      </section>
       <form class="card" data-form="review">
         <div class="card-head"><h2>📝 5분 리뷰</h2></div>
         <label class="field"><span>이번 주 잘한 것 (작은 것도 OK)</span><textarea name="wins" placeholder="예: 외주 1건 따냄, 3일 동안 2~5시 지킴">${esc(r.wins)}</textarea></label>
@@ -1936,6 +1990,16 @@
       case 'cal-filter': calFilterOpen = !calFilterOpen; render(); return;
       case 'cal-today': calMonth = monthKey(today()); calSel = today(); render(); return;
       case 'cal-day': calSel = el.dataset.d; render(); return;
+      case 'journey-plan': openEvent(null,el.dataset.d||today(),true); return;
+      case 'journey-add': openJourney(null,el.dataset.d||today()); return;
+      case 'journey-edit': openJourney(id); return;
+      case 'journey-delete': {
+        if(el.dataset.armed!=='1'){el.dataset.armed='1';el.textContent='한 번 더 누르면 지워져요';return;}
+        const old=state.operations.journey;
+        state.operations.journey=old.filter(r=>r.id!==id);
+        if(!save()){state.operations.journey=old;return;}
+        closeDlg();render();return;
+      }
       case 'ev-add': openEvent(null, el.dataset.d || calSel); return;
       case 'ev-edit': openEvent(id); return;
       case 'ev-del': {
@@ -2576,13 +2640,23 @@
       render('[name=goal]');
       return;
     }
+    if(kind==='journey') {
+      if(localLoadError)return;
+      const date=val('date'),action=val('action'),feeling=val('feeling'),minutes=val('minutes')?Number(val('minutes')):null;
+      const rec={id:f.dataset.id||uid(),date,action,feeling,minutes};
+      if(!validJourneyRecord(rec)||date>today()){toast('날짜, 행동, 시간을 확인해 주세요.');return;}
+      const old=state.operations.journey;
+      state.operations.journey=f.dataset.id?old.map(r=>r.id===rec.id?rec:r):old.concat(rec);
+      if(!save()){state.operations.journey=old;return;}
+      closeDlg();render();toast('🌱 나만의 순간을 남겼어요.');return;
+    }
     if (kind === 'event') {
       const title = val('title'), start = val('start');
       let end = val('end');
       if (!title || !start) { toast('제목과 시작일을 적어 주세요'); return; }
       if (end && end < start) { toast('끝나는 날이 시작일보다 빨라요'); return; }
       if (end === start) end = '';
-      const rec = { title, start, end, time: end || !f.elements.hasTime?.checked ? '' : val('time'), color: Number(val('color')) || 0, reminder: REMINDER_OPTIONS.includes(Number(val('reminder')))?Number(val('reminder')):10, shape: val('shape') === 'fill' ? 'fill' : 'arrow' };
+      const rec = { title, start, end, time: end || !f.elements.hasTime?.checked ? '' : val('time'), color: Number(val('color')) || 0, personal: !!f.elements.personal?.checked, reminder: REMINDER_OPTIONS.includes(Number(val('reminder')))?Number(val('reminder')):10, shape: val('shape') === 'fill' ? 'fill' : 'arrow' };
       if (f.dataset.id && findEv(f.dataset.id)) Object.assign(findEv(f.dataset.id), rec);
       else state.events.push({ id: uid(), ...rec, created: today() });
       state.calView.hiddenColors = state.calView.hiddenColors.filter((x) => x !== rec.color); // 숨긴 색으로 넣으면 다시 보이게
