@@ -25,6 +25,8 @@ with sync_playwright() as p:
  page.route('https://api.github.com/**',mock)
  page.add_init_script(script=f"""if(!localStorage.getItem('test-seeded')){{localStorage.setItem('life-dashboard-v1',JSON.stringify({json.dumps(existing,ensure_ascii=False)}));localStorage.setItem('life-dashboard-sync',JSON.stringify({{on:false,repo:'test/private',token:'fake-test-only'}}));localStorage.setItem('test-seeded','1');}}""")
  page.goto(os.environ.get('TEST_BASE_URL','http://127.0.0.1:8765/'))
+ expect(page.locator('.cal')).to_be_visible()
+ page.locator('.tabs button[data-tab=today]').click()
  expect(page.get_by_role('heading',name='오늘의 운영판')).to_be_visible()
  expect(page.locator('#assistant-inbox')).to_contain_text('검증할 디지털 상품',timeout=10000)
  expect(page.locator('.ops-card').first).to_contain_text('기존 확정 일정')
@@ -61,7 +63,8 @@ with sync_playwright() as p:
  assert {d['id']:d['status'] for d in state['operations']['decisions']}=={'proposal-1':'accepted','proposal-2':'accepted','proposal-3':'rejected','proposal-4':'deferred'}
  assert all(method in ('GET','OPTIONS') for method,url in requests), requests
  if os.environ.get('TEST_SCREENSHOT'): page.screenshot(path=os.environ['TEST_SCREENSHOT'],full_page=True)
- page.locator('.tabs button[data-tab=review]').click()
+ page.locator('.tabs button[data-tab=more]').click()
+ page.locator('[data-to=review]').click()
  expect(page.get_by_role('heading',name='이번 주 운영 기록')).to_be_visible()
  expect(page.locator('.ops-card')).to_contain_text('기존 중요 업무')
  expect(page.locator('.ops-card')).to_contain_text('운동')

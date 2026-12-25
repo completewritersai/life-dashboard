@@ -646,3 +646,22 @@ input[type=date]::-webkit-date-and-time-value, input[type=time]::-webkit-date-an
 .ops-actions { flex-wrap:wrap; gap:8px; margin-top:9px; }
 .ops-details { margin-top:12px; }
 .ops-details summary { cursor:pointer; font-weight:600; min-height:36px; display:list-item; padding:8px 0; }
+
+/* 자주 쓰는 세 화면과 더보기. 기존 탭은 더보기에서 유지 */
+.tabs-inner { grid-template-columns:repeat(4,minmax(0,1fr)); }
+.more-links { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px; margin:12px 0; }
+.remind-card { border-color:var(--gold); }
+.remind-card h2 { font-size:1rem; }
+.money-head .card-head { flex-wrap:wrap; }
+.money-summary { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px; }
+.money-summary>div { background:var(--soft); border-radius:12px; padding:12px; min-width:0; }
+.money-summary small,.money-row small { display:block; color:var(--muted); font-size:.78rem; }
+.money-summary b { display:block; margin-top:3px; overflow-wrap:anywhere; font-size:1.12rem; }
+.money-summary .money-net { grid-column:1/-1; background:var(--good-soft); }
+.money-balance { padding:10px; border-radius:8px; background:var(--soft); }
+.money-row { padding:9px 0; display:flex; gap:8px; align-items:center; justify-content:space-between; border-bottom:1px solid var(--line); overflow-wrap:anywhere; }
+.money-row span { flex:1; min-width:0; }
+.money-row b { overflow-wrap:anywhere; }
+.money-plan .grid2 { align-items:start; }
+.money-plan input { min-width:0; width:100%; }
+.ops-details > .card { margin-top:10px; }

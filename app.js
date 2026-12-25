@@ -3,7 +3,7 @@
 
   /* ---------- 기본 도구 ---------- */
   const KEY = 'life-dashboard-v1';
-  const APP_VERSION = '2026.12.25.1'; // 올릴 때마다 version.json 과 index.html 의 ?v= 도 같이 바꿈
+  const APP_VERSION = '2026.12.25.2'; // 올릴 때마다 version.json 과 index.html 의 ?v= 도 같이 바꿈
   const $ = (s, el = document) => el.querySelector(s);
   const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const uid = () => Math.random().toString(36).slice(2, 9) + Date.now().toString(36).slice(-4);
@@ -84,7 +84,7 @@
     structure: DEFAULT_STRUCTURE(),               // 올해의 큰 구조
     parked: [],                                   // 보류함 [{id, text, note, created}]
     reviews: [],
-    operations: { focus: {}, recovery: {}, decisions: [] },
+    operations: { focus: {}, recovery: {}, decisions: [], moneySummary: null },
   });
 
   function merge(base, data) {
@@ -118,7 +118,8 @@
     out.operations = {
       focus: op.focus && typeof op.focus === 'object' && !Array.isArray(op.focus) ? op.focus : {},
       recovery: op.recovery && typeof op.recovery === 'object' && !Array.isArray(op.recovery) ? op.recovery : {},
-      decisions: Array.isArray(op.decisions) ? op.decisions.filter(d => d && typeof d.id === 'string') : []
+      decisions: Array.isArray(op.decisions) ? op.decisions.filter(d => d && typeof d.id === 'string') : [],
+      moneySummary: op.moneySummary && typeof op.moneySummary === 'object' && !Array.isArray(op.moneySummary) ? op.moneySummary : null
     };
     if (!out.vision.climbInit) {
       Object.values(out.vision.peaks).forEach((list) => { const first = (list || []).find((pk) => !pk.done); if (first) first.climbing = true; });
@@ -535,6 +536,150 @@
   let pendingStep = null; // 그 산의 작은 목표
   let newGoal = '';
 
+  /* ---------- 돈 관리: 상세 기록은 이 브라우저에만 별도 보관 ---------- */
+  const MONEY_KEY = 'life-dashboard-money-v1';
+  const MONEY_TYPES = [['income','수입'],['fixed','고정비'],['living','생활비'],['interest','이자'],['principal','빚 원금 상환'],['saving','저축'],['invest','투자 납입']];
+  const PLAN_FIELDS = [['income','예상 수입'],['fixed','고정비 예산'],['living','생활비 예산'],['interest','이자 예정'],['principal','원금 상환 목표'],['saving','저축 목표'],['invest','투자 납입 목표']];
+  const emptyMoney = () => ({v:1, entries:[], plans:{}, balances:{}});
+  const moneyType = id => MONEY_TYPES.find(x=>x[0]===id);
+  const validMoneyMonth = v => typeof v === 'string' && /^\d{4}-(0[1-9]|1[0-2])$/.test(v);
+  const moneyNumber = v => typeof v === 'number' && Number.isSafeInteger(v) && v>=0 && v<=1e12;
+  function parseMoney(raw) {
+    if (!raw || raw.v!==1 || !Array.isArray(raw.entries) || !raw.plans || !raw.balances) throw Error('지원하지 않는 돈 기록 형식이에요.');
+    const out=emptyMoney(), seen=new Set();
+    for (const x of raw.entries) {
+      if (!x || typeof x.id!=='string'||!x.id||seen.has(x.id)||!validDate(x.date)||!moneyType(x.type)||!moneyNumber(x.amount)||x.amount===0) throw Error('잘못된 거래 기록이 있어요.');
+      seen.add(x.id); out.entries.push({id:x.id,date:x.date,type:x.type,amount:x.amount,note:cleanText(x.note,120)});
+    }
+    for (const [key, row] of Object.entries(raw.plans)) {
+      if (!validMoneyMonth(key)||!row||typeof row!=='object') throw Error('잘못된 월 계획이에요.');
+      out.plans[key]={};
+      for (const [k] of PLAN_FIELDS) if (moneyNumber(row[k])) out.plans[key][k]=row[k];
+    }
+    for (const [key, row] of Object.entries(raw.balances)) {
+      if (!validMoneyMonth(key)||!row||typeof row!=='object') throw Error('잘못된 잔액 기록이에요.');
+      out.balances[key]={};
+      for (const k of ['debt','emergency','investment']) if (moneyNumber(row[k])) out.balances[key][k]=row[k];
+    }
+    return out;
+  }
+  let moneyWarning='', money=emptyMoney();
+  try { const raw=localStorage.getItem(MONEY_KEY); if(raw) money=parseMoney(JSON.parse(raw)); }
+  catch { moneyWarning='기존 돈 기록을 읽지 못했어요. 덮어쓰지 않도록 저장을 중지했어요. 백업부터 확인해 주세요.'; }
+  let moneyMonth=monthKey(), legacyOpen=false, taskOptionsOpen=false;
+  function moneySave(next=money) {
+    if (moneyWarning) { toast(moneyWarning); return false; }
+    try { localStorage.setItem(MONEY_KEY,JSON.stringify(next)); money=next; return true; }
+    catch { toast('돈 기록을 저장하지 못했어요. 백업을 확인해 주세요.'); return false; }
+  }
+  const won = v => new Intl.NumberFormat('ko-KR').format(v)+'원';
+  const moneyActual = m => {
+    const totals=Object.fromEntries(MONEY_TYPES.map(([k])=>[k,0]));
+    for(const e of money.entries) if(e.date.slice(0,7)===m) totals[e.type]+=e.amount;
+    return totals;
+  };
+  const moneyNet = x => (x.income||0)-MONEY_TYPES.filter(([k])=>k!=='income').reduce((n,[k])=>n+(x[k]||0),0);
+  const moneyCount = m => money.entries.filter(e=>e.date.slice(0,7)===m).length;
+  const moneyInput = (key,label,value) => `<label class="field"><span>${label}</span><input name="${key}" type="number" min="0" max="1000000000000" step="1" inputmode="numeric" placeholder="미입력" value="${moneyNumber(value)?value:''}"></label>`;
+  const moneyMonthLabel = m => `${m.slice(0,4)}년 ${Number(m.slice(5))}월`;
+  function renderMoney() {
+    const m=moneyMonth, actual=moneyActual(m), plan=money.plans[m]||{}, bal=money.balances[m]||{};
+    const entries=money.entries.filter(e=>e.date.slice(0,7)===m).sort((a,b)=>b.date.localeCompare(a.date)||b.id.localeCompare(a.id));
+    const row=e=>`<div class="money-row"><span><small class="muted">${esc(shortDate(e.date))} · ${esc(moneyType(e.type)[1])}</small><b>${e.type==='income'?'+':'−'}${won(e.amount)}</b>${e.note?`<small>${esc(e.note)}</small>`:''}</span><button class="btn sm ghost" data-act="money-edit" data-id="${esc(e.id)}">수정</button><button class="icon-btn" data-act="money-delete" data-id="${esc(e.id)}" aria-label="거래 삭제">✕</button></div>`;
+    const editing=money.entries.find(x=>x.id===moneyEditId);
+    const share=state.operations.moneySummary;
+    return `<div class="stack">
+      <section class="card money-head"><div class="card-head"><h2>💰 돈 관리</h2><span class="tag">이 기기에 저장</span></div>
+      <div class="row between"><button class="btn sm ghost" data-act="money-month" data-n="-1" aria-label="이전 달">‹</button><strong>${moneyMonthLabel(m)}</strong><button class="btn sm ghost" data-act="money-month" data-n="1" aria-label="다음 달">›</button></div>
+      ${moneyWarning?`<p class="hint">${esc(moneyWarning)}</p>`:''}
+      <p class="hint">입력한 금액만 표시해요. 실제 계좌 잔액이나 수익률을 추정하지 않아요.</p>
+      <div class="money-summary"><div><small>수입 기록</small><b>${won(actual.income)}</b></div><div><small>지출·상환·납입</small><b>${won(actual.income-moneyNet(actual))}</b></div><div class="money-net"><small>현금 흐름 차액 · 계좌 잔액 아님</small><b>${won(moneyNet(actual))}</b></div></div>
+      ${entries.length?'':'<p class="hint">이번 달 기록이 아직 없어요.</p>'}
+      <div class="money-row"><span>빚 원금 상환</span><b>${won(actual.principal)}</b></div><div class="money-row"><span>이자</span><b>${won(actual.interest)}</b></div><div class="money-row"><span>저축</span><b>${won(actual.saving)}</b></div><div class="money-row"><span>투자 납입</span><b>${won(actual.invest)}</b></div>
+      ${moneyNumber(bal.debt)?`<p class="money-balance">직접 기록한 남은 빚 <b>${won(bal.debt)}</b></p>`:''}
+      </section>
+      <form class="card" data-form="money-entry" id="money-entry">
+      <div class="card-head"><h2>${editing?'돈 기록 수정':'＋ 돈 기록'}</h2>${editing?'<button class="btn sm ghost" type="button" data-act="money-edit-cancel">취소</button>':''}</div>
+      <div class="grid2"><label class="field"><span>날짜</span><input type="date" name="date" required value="${editing?esc(editing.date):m===monthKey()?today():m+'-01'}"></label><label class="field"><span>종류</span><select name="type">${MONEY_TYPES.map(([k,l])=>`<option value="${k}" ${(editing?.type||'living')===k?'selected':''}>${l}</option>`).join('')}</select></label></div>
+      ${moneyInput('amount','금액 (원)',editing?.amount)}<label class="field"><span>메모 · 선택</span><input name="note" maxlength="120" value="${esc(editing?.note||'')}" placeholder="계좌번호·카드번호는 넣지 마세요"></label>
+      <button class="btn block primary">${editing?'수정 저장':'기록 추가'}</button></form>
+      <details class="card ops-details money-plan" ${moneyPlanOpen?'open':''} data-keep="money-plan"><summary>이번 달 돈 계획 · 빚·저축·투자</summary>
+      <p class="hint">직접 정한 목표만 넣어요. 자동 투자나 대출 상환은 하지 않아요.</p>
+      <form data-form="money-plan"><div class="grid2">${PLAN_FIELDS.map(([k,l])=>moneyInput(k,l,plan[k])).join('')}</div>
+      <p class="money-balance">${Object.keys(plan).length?`입력한 계획 기준 차액 <b>${won(moneyNet(plan))}</b>`:'아직 월 계획이 없어요.'}</p>
+      <div class="money-row"><span>원금 상환: 기록 / 목표</span><b>${won(actual.principal)} / ${moneyNumber(plan.principal)?won(plan.principal):'미설정'}</b></div>
+      <div class="money-row"><span>저축: 기록 / 목표</span><b>${won(actual.saving)} / ${moneyNumber(plan.saving)?won(plan.saving):'미설정'}</b></div>
+      <div class="money-row"><span>투자: 기록 / 목표</span><b>${won(actual.invest)} / ${moneyNumber(plan.invest)?won(plan.invest):'미설정'}</b></div>
+      <h3>잔액 직접 기록 (선택)</h3><p class="hint">월말이나 확인한 날의 잔액을 직접 입력하세요. 거래 기록에서 자동 차감하지 않아요.</p>
+      <div class="grid2">${moneyInput('debt','남은 빚',bal.debt)}${moneyInput('emergency','비상금 잔액',bal.emergency)}${moneyInput('investment','투자 잔액',bal.investment)}</div>
+      <button class="btn block primary">월 계획 저장</button></form></details>
+      <details class="card ops-details" ${moneyHistoryOpen?'open':''} data-keep="money-history"><summary>거래 기록 ${entries.length}개</summary>${entries.map(row).join('')||'<p class="muted small">아직 기록 없음</p>'}</details>
+      <section class="card"><h3>개인 기록·비서 공유</h3><p class="hint">새로 기록한 거래·메모·잔액은 비서용 GitHub에 자동으로 올라가지 않아요. 원할 때만 이번 달 합계와 예산 목표를 공유해요. 기존 앱 백업과 별개예요.</p>
+      <div class="row"><button class="btn sm" data-act="money-export">돈 기록 백업</button><label class="btn sm"><input type="file" data-money-import accept=".json,application/json" hidden>백업 가져오기</label><button class="btn sm ghost" data-act="money-share" ${!syncReady()||!sync.on?'disabled':''}>월 합계만 비서 공유</button></div>
+      ${share?`<p class="hint">공유 기록: ${esc(share.month||'')} 월 합계. 이전 GitHub 커밋은 남을 수 있어요. <button class="btn sm ghost" data-act="money-unshare">앞으로 공유하지 않기</button></p>`:'<p class="hint">아직 월 합계를 공유하지 않았어요.</p>'}
+      </section></div>`;
+  }
+  let moneyEditId='', moneyPlanOpen=false, moneyHistoryOpen=false;
+  function downloadBlob(text, name, type) {
+    const a=document.createElement('a'); a.href=URL.createObjectURL(new Blob([text],{type})); a.download=name; document.body.appendChild(a); a.click(); a.remove(); setTimeout(()=>URL.revokeObjectURL(a.href),1000);
+  }
+  document.addEventListener('toggle',e=>{
+    const k=e.target.dataset?.keep;
+    if(k==='legacy') legacyOpen=e.target.open;
+    if(k==='task-options') taskOptionsOpen=e.target.open;
+    if(k==='money-plan') moneyPlanOpen=e.target.open;
+    if(k==='money-history') moneyHistoryOpen=e.target.open;
+  },true);
+  function renderMore() {
+    return `<div class="stack"><section class="card"><h2>더보기</h2><p class="hint">필요한 관리 화면만 열어 보세요.</p><div class="more-links">
+      ${[['review','📝','주간 리뷰'],['vision','🧭','비전·목표'],['grow','🌱','성장 실험'],['settings','⚙️','설정·백업']].map(([k,i,l])=>`<button data-act="go" data-to="${k}" class="btn">${i} ${l}</button>`).join('')}
+    </div><button class="btn sm ghost" data-act="open-legacy">기존 오늘 화면의 상세 관리</button></section></div>`;
+  }
+
+  /* ---------- 기본 알림: 앱을 열어 놓은 동안 + 네이티브 캘린더 파일 ---------- */
+  const REMINDER_OPTIONS=[-1,0,10,30,60];
+  const reminderOf=e => REMINDER_OPTIONS.includes(e.reminder)?e.reminder:10;
+  const eventAt=e=>e.time&&validDate(e.start)?new Date(e.start+'T'+e.time+':00'):null;
+  function nearEvents(now=new Date()){
+    return state.events.filter(e=>{const at=eventAt(e),mins=reminderOf(e); return at&&mins>=0&&at.getTime()+60000>=now.getTime()&&at.getTime()-now.getTime()<=mins*60000;}).sort((a,b)=>eventAt(a)-eventAt(b));
+  }
+  function reminderPanel(showDeadlines=true){
+    const upcoming=nearEvents(), deadlines=showDeadlines?state.tasks.filter(x=>!x.done&&x.due&&x.due<=today()):[];
+    return upcoming.length||deadlines.length?`<section class="card remind-card"><div class="card-head"><h2>🔔 확인할 알림</h2><span class="muted small">앱 내 알림</span></div>
+      ${upcoming.slice(0,3).map(e=>`<p class="ops-line">${esc(e.time)} · ${esc(e.title)}</p>`).join('')}
+      ${deadlines.length?`<p class="ops-line">오늘까지 마감 ${deadlines.length}개 <button class="btn sm ghost" data-act="go" data-to="today">오늘 할 일</button></p>`:''}</section>`:'';
+  }
+  const ALERT_KEY='life-dashboard-alerted-v1';
+  function checkReminders(){
+    if(document.visibilityState!=='visible')return;
+    let cache={}; try{cache=JSON.parse(localStorage.getItem(ALERT_KEY)||'{}')||{}}catch{}
+    const due=nearEvents().filter(e=>!cache[e.id+'|'+e.start+'|'+e.time+'|'+reminderOf(e)]);
+    if(!due.length)return;
+    for(const e of due)cache[e.id+'|'+e.start+'|'+e.time+'|'+reminderOf(e)]=today();
+    cache=Object.fromEntries(Object.entries(cache).filter(([,d])=>d>=addDays(today(),-7)));
+    try{localStorage.setItem(ALERT_KEY,JSON.stringify(cache))}catch{}
+    toast('🔔 '+due[0].title+' · '+due[0].time+(due.length>1?' 외 '+(due.length-1)+'개':''));
+    if(!$('#dlg').open&&!document.activeElement?.matches('input,textarea,select'))render();
+  }
+  const icsEscape=v=>String(v??'').replace(/\\/g,'\\\\').replace(/\r?\n/g,'\\n').replace(/;/g,'\\;').replace(/,/g,'\\,');
+  const icsDate=d=>d.replace(/-/g,'');
+  const icsStamp=d=>d.toISOString().replace(/[-:]/g,'').replace(/\.\d{3}Z/,'Z');
+  function exportEventReminder(e){
+    if(!e||!validDate(e.start))return;
+    const at=eventAt(e), lines=['BEGIN:VCALENDAR','VERSION:2.0','PRODID:-//Life Dashboard//Operations//KO','CALSCALE:GREGORIAN','BEGIN:VEVENT','UID:'+icsEscape(e.id)+'@life-dashboard','DTSTAMP:'+icsStamp(new Date()),'SUMMARY:'+icsEscape(e.title)];
+    if(at&&!Number.isNaN(at.getTime())){
+      lines.push('DTSTART:'+icsStamp(at));
+      const mins=reminderOf(e);
+      if(mins>=0)lines.push('BEGIN:VALARM','ACTION:DISPLAY','TRIGGER:'+(mins===0?'PT0M':'-PT'+mins+'M'),'DESCRIPTION:'+icsEscape(e.title),'END:VALARM');
+    }else{
+      lines.push('DTSTART;VALUE=DATE:'+icsDate(e.start),'DTEND;VALUE=DATE:'+icsDate(addDays(evEnd(e),1)));
+    }
+    lines.push('END:VEVENT','END:VCALENDAR','');
+    // RFC 5545: UTF-8 줄을 75 octet 이하로 접되 문자를 자르지 않는다.
+    const fold=line=>{let chunk='',size=0,out=[];for(const c of line){const n=new TextEncoder().encode(c).length;if(size+n>75){out.push(chunk);chunk=' ';size=1;}chunk+=c;size+=n;}out.push(chunk);return out.join('\r\n');};
+    downloadBlob(lines.map(fold).join('\r\n'),'나의운영실-일정-'+e.start+'.ics','text/calendar;charset=utf-8');
+    toast('캘린더 파일을 받았어요. 아이폰 캘린더로 추가하고 알림을 확인하세요.');
+  }
   function operationsTodayCard() {
     const t = today(), open = state.tasks.filter(x=>!x.done).sort((a,b)=>(a.day===t?0:1)-(b.day===t?0:1)||(a.due||'9999').localeCompare(b.due||'9999'));
     const focus = state.tasks.find(x=>x.id===state.operations.focus[t]);
@@ -547,14 +692,14 @@
       <div class="ops-health"><h3>회복 시간 먼저 확보</h3><p class="hint">시간을 확보했을 때만 체크해요. 점수나 할당량은 없어요.</p><div class="ops-health-grid">
       ${HEALTH_ITEMS.map(([id,label])=>`<button type="button" class="ops-health-btn ${recovery.includes(id)?'on':''}" aria-pressed="${recovery.includes(id)}" data-act="ops-health" data-id="${id}">${recovery.includes(id)?'✓ ':''}${label}</button>`).join('')}
       </div></div>
-      <h3>이번 주 핵심</h3><p class="ops-week">${week.length?esc(week[0]):'주간 리뷰에서 핵심 결과 하나를 정해 주세요.'} ${week.length>1?`<small class="muted">외 ${week.length-1}개 · 비전에서 확인</small>`:''}</p>
+      ${week.length?`<p class="ops-week muted small">이번 주 핵심: ${esc(week[0])}</p>`:''}
       <h3>오늘 집중할 일 하나</h3>
       ${focus?`<div class="ops-focus"><strong>${esc(focus.text)}</strong>${focus.done?'<span class="tag done-tag">완료</span>':`<button class="btn sm primary" data-act="toggle-task" data-id="${esc(focus.id)}">완료</button>`}</div>`:'<p class="muted small">아직 선택하지 않았어요. 기존 할 일에서 하나만 선택하세요.</p>'}
       <label class="field"><span>집중할 일 선택 · 자동 변경하지 않아요</span><select data-ops-focus aria-label="오늘 집중할 일"><option value="">선택 안 함</option>${focus?.done?`<option value="${esc(focus.id)}" selected>${esc(focus.text)} (완료)</option>`:''}${open.map(x=>`<option value="${esc(x.id)}" ${focus?.id===x.id?'selected':''}>${esc(x.text)}${x.due?' · '+shortDate(x.due):''}</option>`).join('')}</select></label>
       <h3>오늘 일정 · 마감</h3>
-      ${events.length?events.slice(0,4).map(x=>`<p class="ops-line">📅 ${esc(x.time||'종일')} · ${esc(x.title)}</p>`).join(''):'<p class="muted small">앱에 기록된 오늘 일정 없음</p>'}
-      ${due.length?due.slice(0,4).map(x=>`<p class="ops-line">⏰ ${esc(x.text)} <span class="muted small">${esc(shortDate(x.due))}</span></p>`).join(''):'<p class="muted small">오늘까지 기록된 미완료 마감 없음</p>'}
-      ${events.length>4||due.length>4?'<button class="btn sm ghost" data-act="go" data-to="cal">전체 일정 보기</button>':''}
+      ${events.length?events.slice(0,2).map(x=>`<p class="ops-line">📅 ${esc(x.time||'종일')} · ${esc(x.title)}</p>`).join(''):'<p class="muted small">앱에 기록된 오늘 일정 없음</p>'}
+      ${due.length?due.slice(0,2).map(x=>`<p class="ops-line">⏰ ${esc(x.text)} <span class="muted small">${esc(shortDate(x.due))}</span></p>`).join(''):'<p class="muted small">오늘까지 기록된 미완료 마감 없음</p>'}
+      ${events.length>2||due.length>2?'<button class="btn sm ghost" data-act="go" data-to="cal">전체 일정 보기</button>':''}
       <p class="hint">밀린 일 때문에 운동·식사·수면·휴식을 줄이지 않아요.</p>
       </section>`;
   }
@@ -568,7 +713,7 @@
     return `<section class="card ops-card" id="assistant-inbox"><div class="card-head"><h2>🤖 비서 제안함</h2><button class="btn sm ghost" data-act="inbox-refresh" ${inbox.loading?'disabled':''}>${inbox.loading?'확인 중…':'새로고침'}</button></div>
       <p class="hint">${esc(inbox.status)}${inbox.updated?' · '+esc(inbox.updated.slice(0,10)):''}</p>
       ${!syncReady()?'<button class="btn sm" data-act="go-assistant">비서 연결 설정</button>':''}
-      ${pending.length?pending.map(item).join(''):'<p class="muted small">새로 수락할 제안이 없어요.</p>'}
+      ${pending.length?item(pending[0]):'<p class="muted small">새 제안 없음</p>'}${pending.length>1?`<details class="ops-details"><summary>다른 제안 ${pending.length-1}개</summary>${pending.slice(1).map(item).join('')}</details>`:''}
       ${deferred.length?`<details class="ops-details"><summary>보류한 제안 ${deferred.length}개</summary>${deferred.map(item).join('')}</details>`:''}
       ${delegated.length?`<details class="ops-details"><summary>비서에게 맡긴 요청 ${delegated.length}개</summary>${delegated.slice().reverse().map(d=>`<p class="ops-line">${esc(d.title)} <span class="muted small">요청 수락 · ${esc(d.date)}</span></p>`).join('')}</details>`:''}
       <p class="hint">수락할 때만 내 할 일에 반영돼요. 원본 기록을 비서가 수정하지 않아요. 비서에게 맡긴 요청은 실행 완료를 보장하지 않아요.</p>
@@ -602,7 +747,7 @@
 
     return `<div class="stack">
       ${operationsTodayCard()}
-      ${assistantInboxCard()}
+      ${reminderPanel(false)}
       ${showOnboard ? `<section class="card accent">
         <div class="card-head"><h2>👋 처음 시작하기</h2><button class="icon-btn" data-act="dismiss-onboard" aria-label="닫기">✕</button></div>
         <p class="muted">두 가지만 하면 준비 끝이에요. 5분이면 돼요.</p>
@@ -615,20 +760,6 @@
       ${checkMonth() && !checkinFor(checkMonth()) && allPeaks().length ? `<section class="card accent"><div class="row between"><div><h2>📈 ${Number(checkMonth().slice(5))}월 점검할 때예요</h2><p class="muted">한 달 동안 산을 얼마나 올랐는지 1분만.</p></div><button class="btn primary sm" data-act="go-checkin">점검하기</button></div></section>` : ''}
       ${now.getDay() === 0 ? `<section class="card accent"><div class="row between"><div><h2>📝 오늘은 주간 리뷰 날</h2><p class="muted">5분만 써도 다음 주가 달라져요.</p></div><button class="btn primary sm" data-act="go" data-to="review">리뷰하기</button></div></section>` : ''}
 
-      ${(goals.length || weekItems.length || climbingAll().length || v.month.text) ? `<section class="card compass">
-        <div class="card-head"><h2>🧭 나침반</h2><button class="btn sm ghost" data-act="go" data-to="vision">비전 보기</button></div>
-        ${goals.length ? `<p class="muted small">1년 목표</p><ul>${goals.map((g) => `<li class="compass-goal">${esc(g.text)}</li>`).join('')}</ul>` : ''}
-        ${climbingAll().length ? `<p class="muted small" style="margin-top:8px">⛰️ 지금 오르는 산</p><ul>${climbingAll().map(({ pk, label }) => `<li class="compass-goal"><span class="tag" style="margin:0 6px 0 0">${label}</span>${esc(pk.text)}${curStep(pk) ? ` <span class="muted small">→ ${esc(curStep(pk).text)}</span>` : ''}</li>`).join('')}</ul>` : ''}
-        ${v.month.text ? `<p class="muted small" style="margin-top:8px">📅 ${Number(t.slice(5, 7))}월 목표</p><ul><li class="compass-goal" style="white-space:pre-wrap">${esc(v.month.text)}</li></ul>` : ''}
-        ${weekItems.length ? `<p class="muted small" style="margin-top:8px">이번 주 핵심</p><ul>${weekItems.map((w) => `<li>${esc(w)}</li>`).join('')}</ul>` : ''}
-      </section>` : ''}
-
-      ${rulesCard()}
-
-      ${serialCard()}
-
-      ${expTodayCard()}
-
       <section class="card">
         <div class="card-head"><h2>✅ 오늘 할 일</h2><button class="btn sm ghost" data-act="go-cats">종류 바꾸기</button></div>
         ${(() => { const n = state.tasks.filter((x) => !x.done && x.due && x.due <= t).length; return n ? `<p class="due-count">🔴 오늘까지 해야 할 일 ${n}개</p>` : ''; })()}
@@ -637,6 +768,7 @@
           <input name="task" placeholder="예: 치과 예약 10/7까지" autocomplete="off" id="task-input">
           <button class="btn primary">추가</button>
         </form>
+        <details class="ops-details" data-keep="task-options" ${taskOptionsOpen?'open':''}><summary>마감·종류·목표 설정</summary>
         <div class="due-chips" role="radiogroup" aria-label="마감">
           <span class="muted small">마감</span>
           ${[['', '없음'], [today(), '오늘'], [addDays(today(), 1), '내일']].map(([v, l]) => `<button type="button" class="chip ${newDue === v ? 'on' : ''}" data-act="pick-due" data-v="${v}">${l}</button>`).join('')}
@@ -653,11 +785,27 @@
             ${goals.map((g) => `<option value="${g.id}" ${newGoal === g.id ? 'selected' : ''}>${esc(g.text)}</option>`).join('')}
           </select>
         </div>` : ''}
+        </details>
         ${visible.length?catList().filter(c=>visible.some(x=>catOf(x.cat).id===c.id)).map(c=>lane(c)).join(''):'<p class="muted small">오늘로 지정한 일이나 마감이 없어요.</p>'}
         <details class="ops-details"><summary>전체 대기 업무 ${backlog.length}개</summary>${catList().filter(c=>backlog.some(x=>catOf(x.cat).id===c.id)).map(c=>lane(c,backlog)).join('')}</details>
       </section>
+      ${assistantInboxCard()}
+      <details class="card ops-details" data-keep="legacy" ${legacyOpen?'open':''}><summary>상세 관리 · 비전, 규칙, 연재, 실험</summary>
+      ${(goals.length || weekItems.length || climbingAll().length || v.month.text) ? `<section class="card compass">
+        <div class="card-head"><h2>🧭 나침반</h2><button class="btn sm ghost" data-act="go" data-to="vision">비전 보기</button></div>
+        ${goals.length ? `<p class="muted small">1년 목표</p><ul>${goals.map((g) => `<li class="compass-goal">${esc(g.text)}</li>`).join('')}</ul>` : ''}
+        ${climbingAll().length ? `<p class="muted small" style="margin-top:8px">⛰️ 지금 오르는 산</p><ul>${climbingAll().map(({ pk, label }) => `<li class="compass-goal"><span class="tag" style="margin:0 6px 0 0">${label}</span>${esc(pk.text)}${curStep(pk) ? ` <span class="muted small">→ ${esc(curStep(pk).text)}</span>` : ''}</li>`).join('')}</ul>` : ''}
+        ${v.month.text ? `<p class="muted small" style="margin-top:8px">📅 ${Number(t.slice(5, 7))}월 목표</p><ul><li class="compass-goal" style="white-space:pre-wrap">${esc(v.month.text)}</li></ul>` : ''}
+        ${weekItems.length ? `<p class="muted small" style="margin-top:8px">이번 주 핵심</p><ul>${weekItems.map((w) => `<li>${esc(w)}</li>`).join('')}</ul>` : ''}
+      </section>` : ''}
 
+      ${rulesCard()}
+
+      ${serialCard()}
+
+      ${expTodayCard()}
       ${parkedCard()}
+      </details>
     </div>`;
   }
 
@@ -982,6 +1130,7 @@
     const unDay = (x) => (!x.done && x.day === calSel && x.due !== calSel ? `<button type="button" class="btn sm ghost" data-act="task-unday" data-id="${x.id}" title="${who} 할 일에서 빼기">빼기</button>` : ' ');
     const filtered = !cv.holidays || !cv.due || cv.hiddenColors.length > 0;
     return `<div class="stack">
+      ${reminderPanel()}
       <div class="cal-head">
         <button class="btn sm ghost" data-act="cal-prev" aria-label="이전 달">‹</button>
         <h2>${y}년 ${m}월</h2>
@@ -1047,6 +1196,9 @@
         <label class="fl"><input type="checkbox" name="hasTime" ${e.time ? 'checked' : ''}><span>시간 정하기 <small class="muted">(하루짜리만)</small></span></label>
         <input type="time" name="time" value="${esc(e.time || '09:00')}" ${e.time ? '' : 'hidden'} aria-label="시간">
       </div>
+      <label class="field"><span>알림 · 시간 있는 일정</span><select name="reminder">${REMINDER_OPTIONS.map(n=>`<option value="${n}" ${reminderOf(e)===n?'selected':''}>${n<0?'없음':n===0?'일정 시간에':n+'분 전'}</option>`).join('')}</select></label>
+      <p class="hint">앱을 열어 둔 동안 알림을 표시해요. 앱을 닫아도 알림이 필요하면 저장 후 캘린더 파일을 받아 아이폰 캘린더에 추가하세요.</p>
+      ${id?`<button type="button" data-act="event-ics" data-id="${esc(id)}" class="btn sm">📅 저장된 일정 캘린더 파일 받기</button>`:''}
       <div class="field"><span>색</span><div class="swatches">${EV_COLORS.map((n, i) => `<label class="sw"><input type="radio" name="color" value="${i}" ${evc(e) === i ? 'checked' : ''}><span class="c${i}" title="${esc(colorName(i) || n)}"></span></label>`).join('')}</div></div>
       <div class="field"><span>여러 날일 때 모양</span><div class="chips">${[['arrow', '↔ 화살표'], ['fill', '▬ 칸']].map(([v, l]) => `<label class="chip-radio"><input type="radio" name="shape" value="${v}" ${(e.shape === 'fill' ? 'fill' : 'arrow') === v ? 'checked' : ''}><span>${l}</span></label>`).join('')}</div></div>
       <div class="row end">
@@ -1502,8 +1654,8 @@
   }
 
   /* ---------- 렌더 ---------- */
-  const TABS = { today: renderToday, cal: renderCal, grow: renderGrow, vision: renderVision, review: renderReview, settings: renderSettings };
-  let tab = TABS[location.hash.slice(1)] ? location.hash.slice(1) : 'today';
+  const TABS = { today: renderToday, cal: renderCal, money: renderMoney, more: renderMore, grow: renderGrow, vision: renderVision, review: renderReview, settings: renderSettings };
+  let tab = TABS[location.hash.slice(1)] ? location.hash.slice(1) : 'cal';
 
   // 화면을 그리는 도중 입력칸이 사라지며 생기는 blur/change로 다시 그리기가 겹치지 않게 함
   let rendering = false, renderAgain = false;
@@ -1520,7 +1672,7 @@
     $('#today-label').textContent = `${d.getFullYear()}년 ${d.getMonth() + 1}월 ${d.getDate()}일 ${DAYS[d.getDay()]}요일`;
     $('#app').innerHTML = TABS[tab]();
     document.querySelectorAll('.tabs button').forEach((b) => b.classList.toggle('on', b.dataset.tab === tab));
-    if (focusSel) { const el = $(focusSel); if (el) el.focus(); }
+    if (focusSel) { const el = $(focusSel); if (el) { for(let p=el.parentElement;p;p=p.parentElement)if(p.tagName==='DETAILS')p.open=true; el.focus(); } }
     document.querySelectorAll('.grow-text, .exp-text').forEach(autoGrow);
     setTimeout(syncTyping, 0);
   }
@@ -1536,7 +1688,7 @@
 
   // '뒤로' 버튼이나 주소 변경으로 탭이 바뀌면 그 탭을 보여 줌
   function syncFromHash() {
-    const t = TABS[location.hash.slice(1)] ? location.hash.slice(1) : 'today';
+    const t = TABS[location.hash.slice(1)] ? location.hash.slice(1) : 'cal';
     if (t === tab) return;
     tab = t;
     if (t === 'review') reviewWeek = null;
@@ -1615,6 +1767,29 @@
     const id = el.dataset.id;
     switch (el.dataset.act) {
       case 'go': return go(el.dataset.to);
+      case 'open-legacy': legacyOpen=true; go('today'); document.querySelector('[data-keep=legacy]')?.scrollIntoView({block:'start'}); return;
+      case 'event-ics': exportEventReminder(findEv(id)); return;
+      case 'money-month': {const [y,m]=moneyMonth.split('-').map(Number);moneyMonth=ymd(new Date(y,m-1+Number(el.dataset.n),1)).slice(0,7);moneyEditId='';render();return;}
+      case 'money-edit': moneyEditId=id; render(); $('#money-entry')?.scrollIntoView({block:'start'}); return;
+      case 'money-edit-cancel': moneyEditId='';render();return;
+      case 'money-delete': {
+        if(!money.entries.some(x=>x.id===id)||!await ask('이 돈 기록을 지울까요?'))return;
+        if(moneySave({...money,entries:money.entries.filter(x=>x.id!==id)})){moneyEditId='';moneyHistoryOpen=true;render();toast('기록을 지웠어요');} return;
+      }
+      case 'money-export': {
+        let data=money; if(moneyWarning){try{const raw=localStorage.getItem(MONEY_KEY); if(raw){downloadBlob(raw,'돈관리-복구-'+today()+'.json','application/json');return}}catch{} toast('기존 기록을 읽을 수 없어요');return;}
+        downloadBlob(JSON.stringify(data,null,2),'돈관리-백업-'+today()+'.json','application/json');return;
+      }
+      case 'money-share': {
+        if(!syncReady()||!sync.on)return;
+        if(!await ask('선택한 달의 수입·고정비·생활비·이자·상환·저축·투자 합계와 예산 목표만 비공개 비서 저장소에 올릴까요? 거래별 메모와 잔액은 제외하며 GitHub 이전 기록이 남을 수 있어요.'))return;
+        const m=moneyMonth;state.operations.moneySummary={month:m,actual:moneyActual(m),plan:{...(money.plans[m]||{})},updated:new Date().toISOString()};
+        save();toast('합계를 공유 대기 중이에요. 비서 연결 상태에서 업로드를 확인하세요.');render();return;
+      }
+      case 'money-unshare': {
+        if(!await ask('앞으로 비서용 합계를 포함하지 않을까요? 기존 GitHub 커밋은 남을 수 있어요.'))return;
+        state.operations.moneySummary=null;save();render();toast('앞으로 합계를 공유하지 않아요.');return;
+      }
       case 'cal-prev': case 'cal-next': {
         const [cy, cm] = calMonth.split('-').map(Number);
         calMonth = ymd(new Date(cy, cm - 1 + (el.dataset.act === 'cal-next' ? 1 : -1), 1)).slice(0, 7);
@@ -1979,6 +2154,10 @@
 
   document.addEventListener('change', (e) => {
     const el = e.target;
+    if (el.hasAttribute('data-money-import')) {
+      const file=el.files?.[0];if(!file)return;
+      (async()=>{try{const restored=parseMoney(JSON.parse(await file.text()));if(!await ask('백업 파일의 돈 기록으로 지금 기록을 바꿀까요? 먼저 현재 백업을 내려받았는지 확인하세요.'))return;const warn=moneyWarning;moneyWarning='';if(!moneySave(restored)){moneyWarning=warn;return;}moneyEditId='';render();toast('돈 기록을 가져왔어요.');}catch{toast('읽을 수 없는 돈 기록 백업이에요.');}finally{el.value='';}})();return;
+    }
     if (el.hasAttribute('data-ops-focus')) {
       if (!el.value) delete state.operations.focus[today()];
       else if (state.tasks.some(x=>x.id===el.value)) state.operations.focus[today()]=el.value;
@@ -2159,6 +2338,19 @@
     e.preventDefault();
     const val = (n) => (f.elements[n]?.value || '').trim();
 
+    if(kind==='money-entry'){
+      const date=val('date'),type=val('type'),amount=Number(val('amount'));
+      if(!validDate(date)||!moneyType(type)||!val('amount')||!moneyNumber(amount)||amount<=0){toast('날짜, 종류와 0보다 큰 금액을 확인해 주세요.');return;}
+      const e={id:moneyEditId||uid(),date,type,amount,note:cleanText(val('note'),120)};
+      const next={...money,entries:money.entries.filter(x=>x.id!==e.id).concat(e)};
+      if(moneySave(next)){moneyMonth=date.slice(0,7);moneyEditId='';render();toast('돈 기록을 저장했어요.');}return;
+    }
+    if(kind==='money-plan'){
+      const plan={}, balances={};
+      for(const [k] of PLAN_FIELDS){const v=val(k);if(v){const n=Number(v);if(!moneyNumber(n)){toast('금액을 확인해 주세요.');return;}plan[k]=n;}}
+      for(const k of ['debt','emergency','investment']){const v=val(k);if(v){const n=Number(v);if(!moneyNumber(n)){toast('잔액을 확인해 주세요.');return;}balances[k]=n;}}
+      if(moneySave({...money,plans:{...money.plans,[moneyMonth]:plan},balances:{...money.balances,[moneyMonth]:balances}})){moneyPlanOpen=true;render();toast('월 계획을 저장했어요.');}return;
+    }
     if (kind === 'task') {
       let text = val('task');
       if (!text) return;
@@ -2240,7 +2432,7 @@
       if (!title || !start) { toast('제목과 시작일을 적어 주세요'); return; }
       if (end && end < start) { toast('끝나는 날이 시작일보다 빨라요'); return; }
       if (end === start) end = '';
-      const rec = { title, start, end, time: end || !f.elements.hasTime?.checked ? '' : val('time'), color: Number(val('color')) || 0, shape: val('shape') === 'fill' ? 'fill' : 'arrow' };
+      const rec = { title, start, end, time: end || !f.elements.hasTime?.checked ? '' : val('time'), color: Number(val('color')) || 0, reminder: REMINDER_OPTIONS.includes(Number(val('reminder')))?Number(val('reminder')):10, shape: val('shape') === 'fill' ? 'fill' : 'arrow' };
       if (f.dataset.id && findEv(f.dataset.id)) Object.assign(findEv(f.dataset.id), rec);
       else state.events.push({ id: uid(), ...rec, created: today() });
       state.calView.hiddenColors = state.calView.hiddenColors.filter((x) => x !== rec.color); // 숨긴 색으로 넣으면 다시 보이게
@@ -2356,6 +2548,9 @@
   render();
   checkUpdate();
   if (syncReady()) pullAssistantInbox();
+  setTimeout(checkReminders,1000);
+  setInterval(checkReminders,30000);
+  document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible')checkReminders();});
 
   // 탭을 켜둔 채 날짜·시간이 바뀌면 화면 갱신 (2~5시 알림 포함)
   let lastStamp = today() + new Date().getHours();
