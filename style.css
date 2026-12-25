@@ -628,3 +628,40 @@ input[type=date]::-webkit-date-and-time-value, input[type=time]::-webkit-date-an
 .fl small { font-size: 12px; line-height: 1.4; }
 .fl.off { align-items: flex-start; }
 .fl.off input[type=checkbox] { margin-top: 2px; }
+
+/* 건강 먼저, 한 가지 집중: 기존 카드와 색상 체계 유지 */
+.ops-card h3 { margin: 13px 0 5px; font-size: 0.95rem; }
+.ops-card .card-head { flex-wrap: wrap; gap: 8px; }
+.ops-health { border-bottom: 1px solid var(--line, #d8d7d0); padding-bottom: 12px; }
+.ops-health-grid { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:6px; }
+.ops-health-btn { min-height:40px; font:inherit; font-size:0.84rem; border:1px solid var(--line,#d8d7d0); border-radius:10px; background:transparent; color:inherit; cursor:pointer; }
+.ops-health-btn.on { background:#d9e9d8; color:#254e30; border-color:#80a886; font-weight:700; }
+.ops-week,.ops-line { overflow-wrap:anywhere; margin:6px 0; }
+.ops-focus { padding:12px; display:flex; gap:8px; align-items:center; justify-content:space-between; border:1px solid var(--line,#d8d7d0); border-radius:10px; }
+.ops-focus strong { overflow-wrap:anywhere; min-width:0; }
+.ops-proposal { border:1px solid var(--line,#d8d7d0); border-radius:12px; padding:12px; margin-top:9px; overflow-wrap:anywhere; }
+.ops-proposal strong { display:block; margin:7px 0; }
+.ops-proposal p { margin:7px 0; font-size:0.88rem; }
+.ops-proposal a { color:inherit; text-decoration:underline; }
+.ops-actions { flex-wrap:wrap; gap:8px; margin-top:9px; }
+.ops-details { margin-top:12px; }
+.ops-details summary { cursor:pointer; font-weight:600; min-height:36px; display:list-item; padding:8px 0; }
+
+/* 자주 쓰는 세 화면과 더보기. 기존 탭은 더보기에서 유지 */
+.tabs-inner { grid-template-columns:repeat(4,minmax(0,1fr)); }
+.more-links { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px; margin:12px 0; }
+.remind-card { border-color:var(--gold); }
+.remind-card h2 { font-size:1rem; }
+.money-head .card-head { flex-wrap:wrap; }
+.money-summary { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px; }
+.money-summary>div { background:var(--soft); border-radius:12px; padding:12px; min-width:0; }
+.money-summary small,.money-row small { display:block; color:var(--muted); font-size:.78rem; }
+.money-summary b { display:block; margin-top:3px; overflow-wrap:anywhere; font-size:1.12rem; }
+.money-summary .money-net { grid-column:1/-1; background:var(--good-soft); }
+.money-balance { padding:10px; border-radius:8px; background:var(--soft); }
+.money-row { padding:9px 0; display:flex; gap:8px; align-items:center; justify-content:space-between; border-bottom:1px solid var(--line); overflow-wrap:anywhere; }
+.money-row span { flex:1; min-width:0; }
+.money-row b { overflow-wrap:anywhere; }
+.money-plan .grid2 { align-items:start; }
+.money-plan input { min-width:0; width:100%; }
+.ops-details > .card { margin-top:10px; }
