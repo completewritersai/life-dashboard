@@ -681,3 +681,11 @@ input[type=date]::-webkit-date-and-time-value, input[type=time]::-webkit-date-an
 .journey-date { font-size:.8rem; color:var(--muted); }
 .journey-feeling { font-size:.88rem; }
 .cd-journey { font-size:10px; margin-left:2px; font-weight:bold; }
+
+/* I Like: tap-to-save buttons first, one-line entry, details optional. */
+.journey-dlg h2 { margin-bottom:3px; }
+.journey-quick { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:7px; margin:8px 0 12px; }
+.journey-quick .btn { min-height:42px; white-space:normal; overflow-wrap:anywhere; line-height:1.3; }
+.journey-extra { margin:6px 0 12px; padding:7px 0; color:var(--muted); }
+.journey-extra summary { cursor:pointer; font-size:.88rem; min-height:28px; }
+.journey-extra[open] { color:inherit; }
