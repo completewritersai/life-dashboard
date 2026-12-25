@@ -628,3 +628,21 @@ input[type=date]::-webkit-date-and-time-value, input[type=time]::-webkit-date-an
 .fl small { font-size: 12px; line-height: 1.4; }
 .fl.off { align-items: flex-start; }
 .fl.off input[type=checkbox] { margin-top: 2px; }
+
+/* 건강 먼저, 한 가지 집중: 기존 카드와 색상 체계 유지 */
+.ops-card h3 { margin: 13px 0 5px; font-size: 0.95rem; }
+.ops-card .card-head { flex-wrap: wrap; gap: 8px; }
+.ops-health { border-bottom: 1px solid var(--line, #d8d7d0); padding-bottom: 12px; }
+.ops-health-grid { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:6px; }
+.ops-health-btn { min-height:40px; font:inherit; font-size:0.84rem; border:1px solid var(--line,#d8d7d0); border-radius:10px; background:transparent; color:inherit; cursor:pointer; }
+.ops-health-btn.on { background:#d9e9d8; color:#254e30; border-color:#80a886; font-weight:700; }
+.ops-week,.ops-line { overflow-wrap:anywhere; margin:6px 0; }
+.ops-focus { padding:12px; display:flex; gap:8px; align-items:center; justify-content:space-between; border:1px solid var(--line,#d8d7d0); border-radius:10px; }
+.ops-focus strong { overflow-wrap:anywhere; min-width:0; }
+.ops-proposal { border:1px solid var(--line,#d8d7d0); border-radius:12px; padding:12px; margin-top:9px; overflow-wrap:anywhere; }
+.ops-proposal strong { display:block; margin:7px 0; }
+.ops-proposal p { margin:7px 0; font-size:0.88rem; }
+.ops-proposal a { color:inherit; text-decoration:underline; }
+.ops-actions { flex-wrap:wrap; gap:8px; margin-top:9px; }
+.ops-details { margin-top:12px; }
+.ops-details summary { cursor:pointer; font-weight:600; min-height:36px; display:list-item; padding:8px 0; }

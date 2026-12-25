@@ -3,7 +3,7 @@
 
   /* ---------- 기본 도구 ---------- */
   const KEY = 'life-dashboard-v1';
-  const APP_VERSION = '2026.11.01.8'; // 올릴 때마다 version.json 과 index.html 의 ?v= 도 같이 바꿈
+  const APP_VERSION = '2026.12.25.1'; // 올릴 때마다 version.json 과 index.html 의 ?v= 도 같이 바꿈
   const $ = (s, el = document) => el.querySelector(s);
   const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const uid = () => Math.random().toString(36).slice(2, 9) + Date.now().toString(36).slice(-4);
@@ -43,26 +43,17 @@
   ];
   // 올해의 큰 구조 (비전 탭 맨 위, 고치기 가능)
   const DEFAULT_STRUCTURE = () => ({
-    title: '회사와 드라마를 중심에 두고, 나머지는 최소 규칙으로 유지하는 1년',
+    title: '건강을 기반으로 창작과 사업을 지속하는 1년',
     areas: [
-      ['회사', '생계 + AI/이러닝 경력', '주 5일'],
-      ['드라마', '필요한 목돈 확보', '1년 한정 집중'],
-      ['발자취', '퍼스널 브랜딩 + 워크숍 고객 유입', '주 1회, 약 4시간'],
-      ['웹소설', '반자동 수익 + 실전 사례', '주 5화'],
-      ['숏노블', '반자동 수익 + 실전 사례', '주 5화'],
-      ['영어', '회화·커리어·자료 접근', '주 2회'],
-      ['운동', '건강·체력', '주 2회'],
-      ['경제', '돈 관리 역량', '주 1회'],
+      ['건강', '수면·운동·식사·휴식', '회복 시간 먼저 확보'],
+      ['디지털 상품', '실제 구매와 순수익 검증', '한 상품씩'],
+      ['드라마', '권리 보호·집필·납품·정산', '합의된 단계 완성'],
+      ['DUTO', 'MVP 완성·사용자 검증·창업지원 준비', '가설 하나씩'],
+      ['완결러들', '수업→팟캐스트→발행→파생 콘텐츠', '에피소드 한 편씩'],
+      ['리서치', '다섯 운영 분야의 판단 지원', '필요한 정보만'],
     ].map(([name, role, cadence], i) => ({ id: 'a' + i, name, role, cadence })),
-    dropped: [
-      ['AI 공부', '실제 업무하면서 익히기'],
-      ['마케팅 공부', '발자취 운영에 흡수'],
-      ['웹소설·숏드라마 보기', '출퇴근 input'],
-      ['디지털 템플릿', '취미, 필수 일정 아님'],
-      ['커뮤니티', '당분간 우선순위 밖'],
-      ['사업 준비', '당분간 우선순위 밖'],
-    ].map(([text, note], i) => ({ id: 'd' + i, text, note })),
-    principle: '새로운 공부나 프로젝트를 이 틀 위에 계속 추가하지 않는다.',
+    dropped: [],
+    principle: '건강을 먼저 지키고, 한 번에 한 가지 핵심 결과에 집중한다.',
   });
   const catList = () => state.cats;
   const catOf = (id) => state.cats.find((c) => c.id === id) || state.cats.find((c) => c.id === 'etc');
@@ -93,6 +84,7 @@
     structure: DEFAULT_STRUCTURE(),               // 올해의 큰 구조
     parked: [],                                   // 보류함 [{id, text, note, created}]
     reviews: [],
+    operations: { focus: {}, recovery: {}, decisions: [] },
   });
 
   function merge(base, data) {
@@ -121,6 +113,13 @@
     if (!out.structure || !Array.isArray(out.structure.areas)) out.structure = DEFAULT_STRUCTURE();
     if (!Array.isArray(out.structure.dropped)) out.structure.dropped = [];
     if (!Array.isArray(out.parked)) out.parked = [];
+    // 기존 기록은 그대로 두고 새 운영 필드만 보강한다.
+    const op = out.operations && typeof out.operations === 'object' && !Array.isArray(out.operations) ? out.operations : {};
+    out.operations = {
+      focus: op.focus && typeof op.focus === 'object' && !Array.isArray(op.focus) ? op.focus : {},
+      recovery: op.recovery && typeof op.recovery === 'object' && !Array.isArray(op.recovery) ? op.recovery : {},
+      decisions: Array.isArray(op.decisions) ? op.decisions.filter(d => d && typeof d.id === 'string') : []
+    };
     if (!out.vision.climbInit) {
       Object.values(out.vision.peaks).forEach((list) => { const first = (list || []).find((pk) => !pk.done); if (first) first.climbing = true; });
       out.vision.climbInit = true;
@@ -239,7 +238,86 @@
     clearTimeout(syncTimer);
     syncTimer = setTimeout(() => { syncTimer = null; pushSync(); }, SYNC_WAIT);
   }
-  // 앱을 닫거나 다른 앱으로 넘어갈 때 기다리던 게 있으면 바로 올림
+  /* ---------- 비서 제안함: 별도 읽기 전용 파일, 수락만 로컬 상태에 반영 ---------- */
+  const INBOX_FILE = 'data/assistant-inbox.json';
+  const OPS_SYSTEMS = [
+    ['health','🌿','건강'], ['revenue','💰','디지털 상품'], ['drama','🎬','드라마'],
+    ['duto','🧩','DUTO'], ['completewriters','🎙️','완결러들']
+  ];
+  const HEALTH_ITEMS = [['sleep','수면'],['exercise','운동'],['meals','식사'],['rest','휴식']];
+  const opsSystem = key => OPS_SYSTEMS.find(x => x[0] === key);
+  const validDate = value => typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value) && !Number.isNaN(Date.parse(value)) && new Date(value).toISOString().slice(0,10) === value;
+  const safeLink = value => {
+    try { const u = new URL(value); return u.protocol === 'https:' && !u.username && !u.password ? u.href : ''; }
+    catch { return ''; }
+  };
+  const cleanText = (value, max) => typeof value === 'string' ? value.trim().slice(0,max) : '';
+  let inbox = { items: [], updated: '', loading: false, status: '아직 확인하지 않았어요.', repo: '' };
+  let inboxRequest = 0;
+  function normalizeInbox(doc) {
+    if (!doc || doc.schema !== 1 || !Array.isArray(doc.items)) throw Error('지원하지 않는 제안함 형식이에요.');
+    const seen = new Set();
+    const items = [];
+    for (const raw of doc.items.slice(0, 100)) {
+      const id = cleanText(raw?.id,100), title = cleanText(raw?.title,200), system = opsSystem(raw?.system);
+      if (!/^[A-Za-z0-9][A-Za-z0-9_-]{0,99}$/.test(id) || seen.has(id) || !title || !system) continue;
+      seen.add(id);
+      items.push({id,title,system:system[0],owner:raw.owner === 'assistant' ? 'assistant':'user',
+        reason:cleanText(raw.reason,1000), success:cleanText(raw.success,500),
+        sourceUrl:safeLink(raw.sourceUrl), due:validDate(raw.due)?raw.due:'',
+        expires:validDate(raw.expires)?raw.expires:''});
+    }
+    return {items,updated:cleanText(doc.updated,80)};
+  }
+  function renderInboxWhenSafe(force = false) {
+    if (tab === 'today' && (force || (!$('#dlg')?.open && !document.activeElement?.matches('input,textarea,select')))) render();
+  }
+  async function pullAssistantInbox(force = false) {
+    if (!syncReady()) { inbox = {items:[], updated:'', loading:false,status:'설정에서 비서 연결을 먼저 확인해 주세요.',repo:''}; renderInboxWhenSafe(force); return; }
+    const repo = sync.repo, request = ++inboxRequest;
+    if (inbox.repo !== repo) inbox = {items:[],updated:'',loading:false,status:'',repo};
+    inbox.loading = true; inbox.status = '제안을 확인하고 있어요…'; renderInboxWhenSafe(force);
+    try {
+      const r = await ghFetch(INBOX_FILE, {cache:'no-store'});
+      if (request !== inboxRequest || repo !== sync.repo) return;
+      if (r.status === 404) { inbox.items = []; inbox.updated = ''; inbox.status = '아직 제안 파일이 없거나 접근할 수 없어요.'; }
+      else {
+        if (!r.ok) throw Error(syncWhy(r.status));
+        const file = await r.json();
+        if (typeof file.content !== 'string' || file.encoding !== 'base64') throw Error('제안 파일 내용을 읽을 수 없어요.');
+        const bytes = Uint8Array.from(atob(file.content.replace(/\s/g,'')), c => c.charCodeAt(0));
+        const data = normalizeInbox(JSON.parse(new TextDecoder().decode(bytes)));
+        Object.assign(inbox, data);
+        inbox.status = '확인 완료';
+      }
+    } catch(e) { if (request === inboxRequest && repo === sync.repo) inbox.status = '새로고침 실패 · ' + (e instanceof TypeError ? '인터넷 연결을 확인해 주세요' : e.message) + (inbox.items.length ? ' (이전 제안)' : ''); }
+    finally { if (request === inboxRequest && repo === sync.repo) { inbox.loading = false; renderInboxWhenSafe(force); } }
+  }
+  const inboxDecision = id => state.operations.decisions.find(x => x.id === id);
+  function addOpsCategories() {
+    for (const [id, icon, label] of OPS_SYSTEMS) if (!state.cats.some(c => c.id === id)) state.cats.push({id,icon,label});
+  }
+  function decideInbox(id,status) {
+    const p = inbox.repo === sync.repo && syncReady() ? inbox.items.find(x => x.id === id) : null;
+    if (!p || (p.expires && p.expires < today())) { toast('지난 제안이에요. 새로고침해 주세요.'); return; }
+    const old = inboxDecision(id);
+    if (old?.status === 'accepted') { toast('이미 수락한 제안이에요.'); return; }
+    const decision = {id,status,date:today(),owner:p.owner,system:p.system,title:p.title,reason:p.reason,success:p.success,sourceUrl:p.sourceUrl,due:p.due};
+    if (status === 'accepted' && p.owner === 'user') {
+      let task = state.tasks.find(t => t.assistantProposalId === id);
+      if (!task) {
+        const [cat,icon,label] = opsSystem(p.system);
+        if (!state.cats.some(c => c.id === cat)) state.cats.push({id:cat,icon,label});
+        task = {id:uid(),text:p.title,cat,goalId:null,peakId:null,stepId:null,done:false,created:today(),doneDate:null,due:p.due,day:'',assistantProposalId:id};
+        state.tasks.push(task);
+      }
+      decision.taskId = task.id;
+    }
+    state.operations.decisions = state.operations.decisions.filter(x=>x.id!==id).concat(decision);
+    save(); render();
+    toast(status==='accepted' ? (p.owner==='user'?'할 일에 추가했어요. 오늘 집중할 일은 직접 골라 주세요.':'비서에게 맡길 일로 표시했어요. 실제 실행은 별도로 확인해요.') : status==='deferred'?'보류했어요. 언제든 다시 볼 수 있어요.':'거절한 제안으로 기록했어요.');
+  }
+    // 앱을 닫거나 다른 앱으로 넘어갈 때 기다리던 게 있으면 바로 올림
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'hidden' && syncTimer) { clearTimeout(syncTimer); syncTimer = null; pushSync(); }
   });
@@ -457,6 +535,45 @@
   let pendingStep = null; // 그 산의 작은 목표
   let newGoal = '';
 
+  function operationsTodayCard() {
+    const t = today(), open = state.tasks.filter(x=>!x.done).sort((a,b)=>(a.day===t?0:1)-(b.day===t?0:1)||(a.due||'9999').localeCompare(b.due||'9999'));
+    const focus = state.tasks.find(x=>x.id===state.operations.focus[t]);
+    const due = open.filter(x=>x.due && x.due<=t);
+    const events = state.events.filter(x=>x.start<=t && evEnd(x)>=t).sort(evSort);
+    const recovery = Array.isArray(state.operations.recovery[t]) ? state.operations.recovery[t] : [];
+    const week = state.vision.week.items.filter(Boolean);
+    return `<section class="card ops-card">
+      <div class="card-head"><h2>🌿 오늘의 운영판</h2><span class="muted small">건강 먼저 · 한 가지 집중</span></div>
+      <div class="ops-health"><h3>회복 시간 먼저 확보</h3><p class="hint">시간을 확보했을 때만 체크해요. 점수나 할당량은 없어요.</p><div class="ops-health-grid">
+      ${HEALTH_ITEMS.map(([id,label])=>`<button type="button" class="ops-health-btn ${recovery.includes(id)?'on':''}" aria-pressed="${recovery.includes(id)}" data-act="ops-health" data-id="${id}">${recovery.includes(id)?'✓ ':''}${label}</button>`).join('')}
+      </div></div>
+      <h3>이번 주 핵심</h3><p class="ops-week">${week.length?esc(week[0]):'주간 리뷰에서 핵심 결과 하나를 정해 주세요.'} ${week.length>1?`<small class="muted">외 ${week.length-1}개 · 비전에서 확인</small>`:''}</p>
+      <h3>오늘 집중할 일 하나</h3>
+      ${focus?`<div class="ops-focus"><strong>${esc(focus.text)}</strong>${focus.done?'<span class="tag done-tag">완료</span>':`<button class="btn sm primary" data-act="toggle-task" data-id="${esc(focus.id)}">완료</button>`}</div>`:'<p class="muted small">아직 선택하지 않았어요. 기존 할 일에서 하나만 선택하세요.</p>'}
+      <label class="field"><span>집중할 일 선택 · 자동 변경하지 않아요</span><select data-ops-focus aria-label="오늘 집중할 일"><option value="">선택 안 함</option>${focus?.done?`<option value="${esc(focus.id)}" selected>${esc(focus.text)} (완료)</option>`:''}${open.map(x=>`<option value="${esc(x.id)}" ${focus?.id===x.id?'selected':''}>${esc(x.text)}${x.due?' · '+shortDate(x.due):''}</option>`).join('')}</select></label>
+      <h3>오늘 일정 · 마감</h3>
+      ${events.length?events.slice(0,4).map(x=>`<p class="ops-line">📅 ${esc(x.time||'종일')} · ${esc(x.title)}</p>`).join(''):'<p class="muted small">앱에 기록된 오늘 일정 없음</p>'}
+      ${due.length?due.slice(0,4).map(x=>`<p class="ops-line">⏰ ${esc(x.text)} <span class="muted small">${esc(shortDate(x.due))}</span></p>`).join(''):'<p class="muted small">오늘까지 기록된 미완료 마감 없음</p>'}
+      ${events.length>4||due.length>4?'<button class="btn sm ghost" data-act="go" data-to="cal">전체 일정 보기</button>':''}
+      <p class="hint">밀린 일 때문에 운동·식사·수면·휴식을 줄이지 않아요.</p>
+      </section>`;
+  }
+  function assistantInboxCard() {
+    const t=today();
+    const proposals = inbox.repo === sync.repo && syncReady() ? inbox.items : [];
+    let pending=proposals.filter(x=>!(x.expires&&x.expires<t)&&!inboxDecision(x.id));
+    let deferred=proposals.filter(x=>!(x.expires&&x.expires<t)&&inboxDecision(x.id)?.status==='deferred');
+    const delegated=state.operations.decisions.filter(x=>x.status==='accepted'&&x.owner==='assistant');
+    const item=p=>`<article class="ops-proposal"><div class="row between"><span class="tag">${esc(opsSystem(p.system)[2])} · ${p.owner==='assistant'?'비서에게 맡기기':'내가 실행'}</span>${p.due?`<span class="muted small">제안 마감 ${esc(shortDate(p.due))}</span>`:''}</div><strong>${esc(p.title)}</strong>${p.reason?`<p>${esc(p.reason)}</p>`:''}${p.success?`<p class="hint">완료 기준: ${esc(p.success)}</p>`:''}${p.sourceUrl?`<a href="${esc(p.sourceUrl)}" target="_blank" rel="noopener noreferrer">근거 자료 열기 ↗</a>`:''}<div class="row ops-actions"><button class="btn sm primary" data-act="inbox-accept" data-id="${esc(p.id)}">수락</button><button class="btn sm" data-act="inbox-defer" data-id="${esc(p.id)}">보류</button><button class="btn sm ghost" data-act="inbox-reject" data-id="${esc(p.id)}">거절</button></div></article>`;
+    return `<section class="card ops-card" id="assistant-inbox"><div class="card-head"><h2>🤖 비서 제안함</h2><button class="btn sm ghost" data-act="inbox-refresh" ${inbox.loading?'disabled':''}>${inbox.loading?'확인 중…':'새로고침'}</button></div>
+      <p class="hint">${esc(inbox.status)}${inbox.updated?' · '+esc(inbox.updated.slice(0,10)):''}</p>
+      ${!syncReady()?'<button class="btn sm" data-act="go-assistant">비서 연결 설정</button>':''}
+      ${pending.length?pending.map(item).join(''):'<p class="muted small">새로 수락할 제안이 없어요.</p>'}
+      ${deferred.length?`<details class="ops-details"><summary>보류한 제안 ${deferred.length}개</summary>${deferred.map(item).join('')}</details>`:''}
+      ${delegated.length?`<details class="ops-details"><summary>비서에게 맡긴 요청 ${delegated.length}개</summary>${delegated.slice().reverse().map(d=>`<p class="ops-line">${esc(d.title)} <span class="muted small">요청 수락 · ${esc(d.date)}</span></p>`).join('')}</details>`:''}
+      <p class="hint">수락할 때만 내 할 일에 반영돼요. 원본 기록을 비서가 수정하지 않아요. 비서에게 맡긴 요청은 실행 완료를 보장하지 않아요.</p>
+    </section>`;
+  }
   function renderToday() {
     const t = today();
     const now = new Date();
@@ -471,10 +588,11 @@
     ];
     const showOnboard = !state.onboardDismissed && steps.some((s) => !s.ok);
 
-    const visible = state.tasks.filter((x) => !x.done); // 끝낸 일은 주간 리뷰 '끝낸 일'로
+    const visible = state.tasks.filter(x=>!x.done && (x.day===t || x.id===state.operations.focus[t] || (x.due && x.due<=t)));
+    const backlog = state.tasks.filter(x=>!x.done&&!visible.includes(x));
 
-    const lane = (c) => {
-      const items = visible.filter((x) => catOf(x.cat).id === c.id)
+    const lane = (c, list=visible) => {
+      const items = list.filter((x) => catOf(x.cat).id === c.id)
         .sort((a, b) => a.done - b.done || (a.due || '9999').localeCompare(b.due || '9999'));
       return `<div class="lane">
         <div class="lane-head"><h3>${esc(c.icon)} ${esc(c.label)}</h3>${items.length ? `<span class="muted">${items.filter((x) => !x.done).length}개</span>` : ''}</div>
@@ -483,6 +601,8 @@
     };
 
     return `<div class="stack">
+      ${operationsTodayCard()}
+      ${assistantInboxCard()}
       ${showOnboard ? `<section class="card accent">
         <div class="card-head"><h2>👋 처음 시작하기</h2><button class="icon-btn" data-act="dismiss-onboard" aria-label="닫기">✕</button></div>
         <p class="muted">두 가지만 하면 준비 끝이에요. 5분이면 돼요.</p>
@@ -533,7 +653,8 @@
             ${goals.map((g) => `<option value="${g.id}" ${newGoal === g.id ? 'selected' : ''}>${esc(g.text)}</option>`).join('')}
           </select>
         </div>` : ''}
-        ${catList().map(lane).join('')}
+        ${visible.length?catList().filter(c=>visible.some(x=>catOf(x.cat).id===c.id)).map(c=>lane(c)).join(''):'<p class="muted small">오늘로 지정한 일이나 마감이 없어요.</p>'}
+        <details class="ops-details"><summary>전체 대기 업무 ${backlog.length}개</summary>${catList().filter(c=>backlog.some(x=>catOf(x.cat).id===c.id)).map(c=>lane(c,backlog)).join('')}</details>
       </section>
 
       ${parkedCard()}
@@ -566,13 +687,12 @@
     return `<section class="card rules ${isToday ? '' : 'past-day'}">
       <div class="card-head"><h2>📅 ${isToday ? `오늘의 규칙 · ${DAYS[dow]}요일` : `${shortDate(t)} 규칙`}</h2>${list.length ? `<span class="muted">${sc.done}/${sc.total}</span>` : ''}</div>
       ${isToday ? '' : `<div class="past-note">지난 날 기록을 보고 있어요. 체크를 고칠 수도 있어요. <button class="btn sm" data-act="rule-day" data-d="">오늘로 ↩︎</button></div>`}
-      ${weekday && isToday ? '<p class="rule-base">🏢 회사 · 🚇 이동시간은 검수 또는 input</p>' : ''}
       ${list.map((r) => { const d = ruleDone(r, t); const auto = d && !(state.ruleLog[t] || []).includes(r.id); return `<div class="task ${d ? 'done' : ''}">
         <input type="checkbox" data-act="rule-tick" data-id="${r.id}" data-d="${t}" ${d ? 'checked' : ''} ${auto ? 'disabled' : ''} aria-label="지켰어요">
         <span class="t">${esc(r.text)}${auto ? '<span class="tag">연재 보드에서 자동</span>' : ''}</span>
       </div>`; }).join('')}
       ${!list.length ? `<p class="muted small">${isToday ? '오늘은' : '이날은'} 정해 둔 규칙이 없어요.</p>` : ''}
-      ${dow === 0 && isToday ? `<p class="hint">${sc.total && sc.done === sc.total ? '🛋️ 다 했어요! 남은 반나절은 푹 쉬어요.' : '반나절 안에 끝내고, 나머지 반나절은 쉬어요.'}</p>` : ''}
+      ${dow === 0 && isToday ? '<p class="hint">🛋️ 일요일은 회복 시간을 먼저 확보해요.</p>' : ''}
       <div class="rule-week">${weekDays(ws).map((d) => { const k = dayScore(d); const full = k.total && k.done === k.total; return `<button type="button" class="${d === today_ ? 'today' : ''} ${d === t ? 'sel' : ''} ${full ? 'full' : k.done ? 'part' : ''} ${d > today_ ? 'future' : ''}" data-act="rule-day" data-d="${d}" ${d > today_ ? 'disabled' : ''} aria-label="${shortDate(d)} 규칙 보기"><b>${DAYS[parseYmd(d).getDay()]}</b><i>${d > today_ ? '' : full ? '✓' : k.total ? `${k.done}/${k.total}` : '-'}</i></button>`; }).join('')}</div>
       <p class="hint" style="margin-top:6px">요일을 누르면 그날 지켰는지 볼 수 있어요.</p>
       <button class="btn sm ghost" style="margin-top:8px" data-act="go-rules">✎ 요일별 규칙 고치기</button>
@@ -1238,6 +1358,14 @@
         </div>`).join('')}
       </section>` : ''}
 
+      <section class="card ops-card"><div class="card-head"><h2>🌿 이번 주 운영 기록</h2></div>
+        ${weekDays(ws).filter(d=>state.operations.focus[d]||state.operations.recovery[d]?.length).map(d=>{
+          const f=state.tasks.find(x=>x.id===state.operations.focus[d]);
+          const h=Array.isArray(state.operations.recovery[d])?state.operations.recovery[d]:[];
+          return `<p class="ops-line"><b>${shortDate(d)}</b> ${f?esc(f.text)+(f.done?' · 완료':' · 진행/보류'):'핵심 미선택'}<br><span class="muted small">확보한 회복 시간: ${h.map(id=>HEALTH_ITEMS.find(x=>x[0]===id)?.[1]).filter(Boolean).join(' · ')||'기록 없음'}</span></p>`;
+        }).join('')||'<p class="muted small">운영판에 기록하면 여기에 모여요.</p>'}
+        <p class="hint">기록이 없는 날은 실패가 아니에요.</p>
+      </section>
       <form class="card" data-form="review">
         <div class="card-head"><h2>📝 5분 리뷰</h2></div>
         <label class="field"><span>이번 주 잘한 것 (작은 것도 OK)</span><textarea name="wins" placeholder="예: 외주 1건 따냄, 3일 동안 2~5시 지킴">${esc(r.wins)}</textarea></label>
@@ -1265,8 +1393,8 @@
         <div class="card-head"><h2>📖 사용법</h2></div>
         <ol>
           <li><b>처음 한 번</b>: 비전 탭에서 1년 목표를 적고, 🌱 성장 탭에서 첫 실험을 하나 시작해요. 요일별 규칙과 할 일 종류는 이 화면 아래에서 바꿀 수 있어요.</li>
-          <li><b>매일</b>: 오늘 탭의 📅 오늘의 규칙을 체크해요. 출퇴근길에 검수한 화는 📚 연재에서 눌러 검수 완료로 옮겨요.</li>
-          <li><b>일요일</b>: 📚 연재에서 검수분 예약 → 다음 5화 출력. 반나절 안에 끝내고 쉬어요.</li>
+          <li><b>매일</b>: 오늘 운영판에서 회복 시간과 집중할 일 하나를 선택해요. 비서 제안함은 필요한 제안만 수락하세요.</li>
+          <li><b>일요일</b>: 회복 시간을 먼저 확보하고 주간 리뷰에서 다음 주 핵심 결과를 정해요.</li>
           <li><b>실험할 때</b>: 🌱 성장 탭에서 생각 → 시험 → 결과 → 배움 → 수정 순서로 적어요. 수정 방향은 다음 실험의 생각으로 이어져요.</li>
           <li><b>주말</b>: 주간 리뷰 5분. 지킨 규칙과 연재 화수가 자동으로 모여요.</li>
           <li><b>한 달에 한 번</b>: 비전 탭을 다시 읽고 이번 달 목표를 적어요.</li>
@@ -1275,7 +1403,7 @@
 
       <section class="card" id="rules-set">
         <div class="card-head"><h2>📅 요일별 규칙</h2></div>
-        <p class="muted small">오늘 탭의 '오늘의 규칙'에 요일마다 나오는 목록이에요. 평일엔 '회사 · 이동시간은 검수 또는 input'이 늘 함께 보여요.</p>
+        <p class="muted small">오늘 탭의 '오늘의 규칙'에 요일마다 나오는 목록이에요. 고정된 회사 일정은 가정하지 않아요.</p>
         ${[1, 2, 3, 4, 5, 6, 0].map((d) => `<div class="set-day">
           <b class="set-day-name ${d === 0 || d === 6 ? 'we' : ''}">${DAYS[d]}</b>
           <div class="set-day-list">
@@ -1318,7 +1446,8 @@
 
       <section class="card" id="assist-set">
         <div class="card-head"><h2>🤖 비서 연결</h2></div>
-        <p class="muted small">일정과 할 일을 <b>나만 보는 비공개 GitHub 저장소</b>에 자동으로 올려요. 비서(Claude)가 그걸 읽고 아침 브리핑 같은 걸 보내요. 토큰은 <b>이 폰에만</b> 저장되고, 백업이나 기록 복사에는 들어가지 않아요.</p>
+        <p class="muted small">일정과 할 일을 <b>나만 보는 비공개 GitHub 저장소</b>에 올려요. 비서 제안은 별도 파일에서 읽고, 수락한 건만 로컬 할 일에 반영해요. 토큰은 <b>이 폰에만</b> 저장되고, 백업이나 기록 복사에는 들어가지 않아요.</p>
+        <button class="btn sm ghost" data-act="ops-add-categories">5개 운영 분야 추가 (기존 종류 유지)</button>
         <label class="field"><span>비공개 저장소 (예: 내아이디/life-dashboard-data)</span><input id="sync-repo" data-sync="repo" value="${esc(sync.repo)}" placeholder="아이디/저장소이름" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false"></label>
         <label class="field"><span>토큰</span><input id="sync-token" class="mask" data-sync="token" value="" placeholder="${sync.token ? '저장됨 ●●●● (바꾸려면 새로 붙여넣기)' : 'github_pat_…'}" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false"></label>
         <label class="fl" style="margin-top:6px"><input id="sync-on" type="checkbox" data-sync-on ${sync.on ? 'checked' : ''}><span>고칠 때마다 자동으로 올리기<small class="muted" id="sync-on-hint" ${sync.on || sync.lastOk ? 'hidden' : ''}><br>[지금 올리기]가 성공하면 저절로 켜져요.</small></span></label>
@@ -1334,7 +1463,7 @@
             <li><b>Repository access</b>는 <b>Only select repositories</b>로 방금 만든 저장소 하나만 고르고, <b>Permissions → Repository permissions → Contents</b>를 <b>Read and write</b>로 해요. 만료는 1년쯤으로 해요.</li>
             <li>만들어진 <b>github_pat_…</b> 글자를 위 토큰 칸에 붙여넣고, 저장소 이름을 적은 뒤 <b>지금 올리기</b>를 눌러요.</li>
           </ol>
-          <p class="hint">저장소에는 <b>data/state.json</b> 파일 하나가 만들어지고, 올릴 때마다 새 내용으로 바뀌어요. 토큰은 대화에 붙여 넣지 마세요.</p>
+          <p class="hint">기록은 <b>data/state.json</b>으로 올리고 비서 제안은 <b>data/assistant-inbox.json</b>에서 읽어요. 토큰은 대화에 붙여 넣지 마세요.</p>
         </details>
       </section>
 
@@ -1505,6 +1634,18 @@
         break;
       }
       case 'dismiss-onboard': state.onboardDismissed = true; break;
+      case 'ops-health': {
+        if (!HEALTH_ITEMS.some(x=>x[0]===id)) return;
+        const t=today(), list=Array.isArray(state.operations.recovery[t])?state.operations.recovery[t]:[];
+        state.operations.recovery[t] = list.includes(id)?list.filter(x=>x!==id):list.concat(id);
+        break;
+      }
+      case 'ops-add-categories': addOpsCategories(); toast('기존 종류를 유지하고 5개 운영 분야를 추가했어요'); break;
+      case 'go-assistant': go('settings'); $('#assist-set')?.scrollIntoView({block:'start'}); return;
+      case 'inbox-refresh': await pullAssistantInbox(true); return;
+      case 'inbox-accept': decideInbox(id,'accepted'); return;
+      case 'inbox-defer': decideInbox(id,'deferred'); return;
+      case 'inbox-reject': decideInbox(id,'rejected'); return;
       case 'toggle-task': {
         const x = state.tasks.find((t) => t.id === id);
         if (!x) return;
@@ -1719,12 +1860,14 @@
         if (r.ok && !sync.on) { sync.on = true; saveSync(); }
         toast(r.ok ? '✅ 비서 저장소에 올렸어요' : `⚠️ ${r.msg}`);
         render();
+        if (r.ok) pullAssistantInbox();
         return;
       }
       case 'sync-clear': {
         if (!await ask('연결을 끊을까요? 이 폰에 저장된 토큰이 지워져요. (저장소의 파일은 그대로 남아요)')) return;
         clearTimeout(syncTimer); syncTimer = null;
         sync = { on: false, repo: '', token: '' };
+        inboxRequest++; inbox = {items:[],updated:'',loading:false,status:'연결이 끊겨 있어요.',repo:''};
         try { localStorage.removeItem(SYNC_KEY); } catch (e) { /* 무시 */ }
         toast('연결을 끊었어요');
         render();
@@ -1836,6 +1979,11 @@
 
   document.addEventListener('change', (e) => {
     const el = e.target;
+    if (el.hasAttribute('data-ops-focus')) {
+      if (!el.value) delete state.operations.focus[today()];
+      else if (state.tasks.some(x=>x.id===el.value)) state.operations.focus[today()]=el.value;
+      save(); render(); return;
+    }
     if (el.dataset.act === 'pick-cat') { newCat = el.value; return; }
     if (el.dataset.cal) { state.calView[el.dataset.cal] = el.checked; save(); render(); return; }
     if (el.dataset.sync) {
@@ -2017,7 +2165,7 @@
       let due = f.dataset.day ? '' : newDue; // 달력에서 넣을 땐 마감 없이 그날 할 일로만
       const parsed = dueFromText(text);
       if (parsed) { text = parsed.text; due = due || parsed.due; }
-      state.tasks.push({ id: uid(), text, cat: newCat, goalId: newGoal || null, peakId: pendingPeak || null, stepId: (pendingPeak && pendingStep) || null, done: false, created: today(), doneDate: null, due: due || '', day: f.dataset.day || '' });
+      state.tasks.push({ id: uid(), text, cat: newCat, goalId: newGoal || null, peakId: pendingPeak || null, stepId: (pendingPeak && pendingStep) || null, done: false, created: today(), doneDate: null, due: due || '', day: f.dataset.day || today() });
       if (due) toast(`📅 ${shortDate(due)}까지로 넣었어요`);
       newDue = '';
       pendingPeak = null;
@@ -2199,7 +2347,7 @@
       location.replace(location.pathname + '?v=' + encodeURIComponent(v) + location.hash);
     } catch (e) { /* 인터넷이 없으면 그냥 지금 버전으로 */ }
   }
-  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') checkUpdate(); });
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') { checkUpdate(); if(syncReady() && !inbox.loading) pullAssistantInbox(); } });
 
   /* ---------- 시작 ---------- */
   applyPendingWeek();
@@ -2207,6 +2355,7 @@
   save();
   render();
   checkUpdate();
+  if (syncReady()) pullAssistantInbox();
 
   // 탭을 켜둔 채 날짜·시간이 바뀌면 화면 갱신 (2~5시 알림 포함)
   let lastStamp = today() + new Date().getHours();
