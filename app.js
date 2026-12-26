@@ -3,7 +3,7 @@
 
   /* ---------- 기본 도구 ---------- */
   const KEY = 'life-dashboard-v1';
-  const APP_VERSION = '2026.12.26.2'; // 올릴 때마다 version.json 과 index.html 의 ?v= 도 같이 바꿈
+  const APP_VERSION = '2026.12.26.3'; // 올릴 때마다 version.json 과 index.html 의 ?v= 도 같이 바꿈
   const $ = (s, el = document) => el.querySelector(s);
   const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const uid = () => Math.random().toString(36).slice(2, 9) + Date.now().toString(36).slice(-4);
@@ -84,7 +84,7 @@
     structure: DEFAULT_STRUCTURE(),               // 올해의 큰 구조
     parked: [],                                   // 보류함 [{id, text, note, created}]
     reviews: [],
-    operations: { focus: {}, recovery: {}, decisions: [], moneySummary: null, journey: [] },
+    operations: { focus: {}, focusExtra: {}, recovery: {}, decisions: [], moneySummary: null, journey: [] },
   });
 
   function merge(base, data) {
@@ -117,6 +117,7 @@
     const op = out.operations && typeof out.operations === 'object' && !Array.isArray(out.operations) ? out.operations : {};
     out.operations = {
       focus: op.focus && typeof op.focus === 'object' && !Array.isArray(op.focus) ? op.focus : {},
+      focusExtra: op.focusExtra && typeof op.focusExtra === 'object' && !Array.isArray(op.focusExtra) ? op.focusExtra : {},
       recovery: op.recovery && typeof op.recovery === 'object' && !Array.isArray(op.recovery) ? op.recovery : {},
       decisions: Array.isArray(op.decisions) ? op.decisions.filter(d => d && typeof d.id === 'string') : [],
       moneySummary: op.moneySummary && typeof op.moneySummary === 'object' && !Array.isArray(op.moneySummary) ? op.moneySummary : null,
@@ -142,6 +143,7 @@
     && typeof r.feeling === 'string' && r.feeling.length <= 500
     && (r.minutes === null || (Number.isInteger(r.minutes) && r.minutes >= 1 && r.minutes <= 1440));
   function validateMainRecord(d) {
+    if(d.operations?.focusExtra!==undefined&&(!plainRecord(d.operations.focusExtra)||Object.values(d.operations.focusExtra).some(x=>!Array.isArray(x)||x.length>2||x.some(id=>typeof id!=='string'))))return false;
     if(!plainRecord(d)||!Array.isArray(d.tasks)||!d.tasks.every(validRecordId))return false;
     for(const k of ['events','experiments','cats','serials','parked','reviews'])if(k in d&&(!Array.isArray(d[k])||!d[k].every(validRecordId)))return false;
     if(d.events?.some(e=>typeof e.start!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(e.start)))return false;
@@ -485,7 +487,7 @@
 
   const isStandalone = () => matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
   const isEmptyState = () => !localLoadError&&!state.tasks.length&&!state.events.length&&!state.experiments.length&&!state.parked.length&&!state.reviews.length
-    && !Object.values(state.ruleLog).some(a=>a?.length) && !state.serials.some(x=>x.eps?.length) && !Object.values(state.operations.focus).some(Boolean)
+    && !Object.values(state.ruleLog).some(a=>a?.length) && !state.serials.some(x=>x.eps?.length) && !Object.values(state.operations.focus).some(Boolean) && !Object.values(state.operations.focusExtra).some(a=>a?.some(Boolean))
     && !state.operations.journey.length && !state.vision.goals.length&&!Object.values(state.vision.peaks).some(x=>x?.length)&&!state.vision.y10&&!state.vision.y5&&!state.vision.y3&&!state.vision.y1;
   const TRANSFER_TAG = '나의운영실기록:';
 
@@ -775,7 +777,7 @@
     const upcoming=nearEvents(), deadlines=showDeadlines?state.tasks.filter(x=>!x.done&&x.due&&x.due<=today()):[];
     return upcoming.length||deadlines.length?`<section class="card remind-card"><div class="card-head"><h2>🔔 확인할 알림</h2><span class="muted small">앱 내 알림</span></div>
       ${upcoming.slice(0,3).map(e=>`<p class="ops-line">${esc(e.time)} · ${esc(e.title)}</p>`).join('')}
-      ${deadlines.length?`<p class="ops-line">오늘까지 마감 ${deadlines.length}개 <button class="btn sm ghost" data-act="go" data-to="today">오늘 할 일</button></p>`:''}</section>`:'';
+      ${deadlines.length?`<p class="ops-line">오늘까지 마감 ${deadlines.length}개 <button class="btn sm ghost" data-act="go-calendar-today">오늘 할 일</button></p>`:''}</section>`:'';
   }
   const ALERT_KEY='life-dashboard-alerted-v1';
   function checkReminders(){
@@ -808,29 +810,52 @@
     downloadBlob(lines.map(fold).join('\r\n'),'나의운영실-일정-'+e.start+'.ics','text/calendar;charset=utf-8');
     toast('캘린더 파일을 받았어요. 아이폰 캘린더로 추가하고 알림을 확인하세요.');
   }
+  // 첫 우선순위는 이전 버전과 동일한 키로 유지하고 두 개의 선택 슬롯을 더한다.
+  function focusIds(day) {
+    const extra=Array.isArray(state.operations.focusExtra[day])?state.operations.focusExtra[day]:[];
+    const seen=new Set();
+    return [state.operations.focus[day]||'',extra[0]||'',extra[1]||''].map(id=>{
+      if(!id||seen.has(id)||!state.tasks.some(x=>x.id===id))return '';
+      seen.add(id);return id;
+    });
+  }
+  function setFocus(day,rank,id) {
+    const slots=focusIds(day);
+    if(rank<0||rank>2||!Number.isInteger(rank))return;
+    if(id&&(!state.tasks.some(x=>x.id===id&&!x.done)||slots.some((x,i)=>x===id&&i!==rank)))return;
+    slots[rank]=id;
+    if(slots[0])state.operations.focus[day]=slots[0];else delete state.operations.focus[day];
+    if(slots[1]||slots[2])state.operations.focusExtra[day]=slots.slice(1);else delete state.operations.focusExtra[day];
+  }
   function operationsTodayCard() {
     const t = today(), open = state.tasks.filter(x=>!x.done).sort((a,b)=>(a.day===t?0:1)-(b.day===t?0:1)||(a.due||'9999').localeCompare(b.due||'9999'));
-    const focus = state.tasks.find(x=>x.id===state.operations.focus[t]);
+    const ids=focusIds(t);
     // 달력의 날별 할 일을 그대로 후보로 사용한다. 데이터 복제/자동 선택 없이 날짜별로 구분.
     const todayTasks=open.filter(x=>x.day===t||x.due===t);
     const pastTasks=open.filter(x=>!todayTasks.includes(x)&&((x.day&&x.day<t)||(x.due&&x.due<t)));
     const futureTasks=open.filter(x=>!todayTasks.includes(x)&&!pastTasks.includes(x)&&((x.day&&x.day>t)||(x.due&&x.due>t)));
     const otherTasks=open.filter(x=>!todayTasks.includes(x)&&!pastTasks.includes(x)&&!futureTasks.includes(x));
-    const focusOption=x=>`<option value="${esc(x.id)}" ${focus?.id===x.id?'selected':''}>${esc(x.text)}</option>`;
-    const focusGroup=(label,list)=>list.length?`<optgroup label="${esc(label)}">${list.map(focusOption).join('')}</optgroup>`:'';
+    const groups=[['오늘',todayTasks],['지난 미완료',pastTasks],['예정',futureTasks],['기타',otherTasks]];
+    const rankRow=(id,rank)=>{
+      const chosen=state.tasks.find(x=>x.id===id);
+      const option=x=>`<option value="${esc(x.id)}" ${chosen?.id===x.id?'selected':''} ${ids.some((v,i)=>v===x.id&&i!==rank)?'disabled':''}>${esc(x.text)}</option>`;
+      return `<div class="ops-focus priority-row" data-focus-row="${rank}"><span class="priority-number">${rank+1}</span>
+        <select data-ops-focus="${rank}" aria-label="집중 우선순위 ${rank+1}"><option value="">선택 안 함</option>${chosen?.done?`<option value="${esc(chosen.id)}" selected>${esc(chosen.text)} (완료)</option>`:''}${groups.map(([label,list])=>list.length?`<optgroup label="${esc(label)}">${list.map(option).join('')}</optgroup>`:'').join('')}</select>
+        ${chosen?`<button class="btn sm ${chosen.done?'ghost':'primary'}" data-act="toggle-task" data-id="${esc(chosen.id)}" aria-label="${chosen.done?'완료 취소':'완료'}">${chosen.done?'✓ 완료':'완료'}</button>`:''}
+      </div>`;
+    };
     const due = open.filter(x=>x.due && x.due<=t);
     const events = state.events.filter(x=>x.start<=t && evEnd(x)>=t).sort(evSort);
     const recovery = Array.isArray(state.operations.recovery[t]) ? state.operations.recovery[t] : [];
     const week = state.vision.week.items.filter(Boolean);
     return `<section class="card ops-card">
-      <div class="card-head"><h2>🌿 오늘의 운영판</h2><span class="muted small">건강 먼저 · 한 가지 집중</span></div>
+      <div class="card-head"><h2>🌿 오늘의 운영판</h2><span class="muted small">건강 먼저 · 하나씩 집중</span></div>
       <div class="ops-health"><h3>회복 시간 먼저 확보</h3><p class="hint">시간을 확보했을 때만 체크해요. 점수나 할당량은 없어요.</p><div class="ops-health-grid">
       ${HEALTH_ITEMS.map(([id,label])=>`<button type="button" class="ops-health-btn ${recovery.includes(id)?'on':''}" aria-pressed="${recovery.includes(id)}" data-act="ops-health" data-id="${id}">${recovery.includes(id)?'✓ ':''}${label}</button>`).join('')}
       </div></div>
       ${week.length?`<p class="ops-week muted small">이번 주 핵심: ${esc(week[0])}</p>`:''}
-      <h3>오늘 집중할 일 하나</h3>
-      ${focus?`<div class="ops-focus"><strong>${esc(focus.text)}</strong>${focus.done?'<span class="tag done-tag">완료</span>':`<button class="btn sm primary" data-act="toggle-task" data-id="${esc(focus.id)}">완료</button>`}</div>`:'<p class="muted small">아직 선택하지 않았어요. 기존 할 일에서 하나만 선택하세요.</p>'}
-      <label class="field"><span>집중할 일 선택</span><select data-ops-focus aria-label="오늘 집중할 일"><option value="">선택 안 함</option>${focus?.done?`<option value="${esc(focus.id)}" selected>${esc(focus.text)} (완료)</option>`:''}${focusGroup('오늘',todayTasks)}${focusGroup('지난 미완료',pastTasks)}${focusGroup('예정',futureTasks)}${focusGroup('기타',otherTasks)}</select></label>
+      <h3>오늘 할 일 (집중)</h3>
+      ${ids.map(rankRow).join('')}
       <h3>오늘 일정 · 마감</h3>
       ${events.length?events.slice(0,2).map(x=>`<p class="ops-line">📅 ${esc(x.time||'종일')} · ${esc(x.title)}</p>`).join(''):'<p class="muted small">앱에 기록된 오늘 일정 없음</p>'}
       ${due.length?due.slice(0,2).map(x=>`<p class="ops-line">⏰ ${esc(x.text)} <span class="muted small">${esc(shortDate(x.due))}</span></p>`).join(''):'<p class="muted small">오늘까지 기록된 미완료 마감 없음</p>'}
@@ -911,18 +936,6 @@
     ];
     const showOnboard = !state.onboardDismissed && steps.some((s) => !s.ok);
 
-    const visible = state.tasks.filter(x=>!x.done && (x.day===t || x.id===state.operations.focus[t] || (x.due && x.due<=t)));
-    const backlog = state.tasks.filter(x=>!x.done&&!visible.includes(x));
-
-    const lane = (c, list=visible) => {
-      const items = list.filter((x) => catOf(x.cat).id === c.id)
-        .sort((a, b) => a.done - b.done || (a.due || '9999').localeCompare(b.due || '9999'));
-      return `<div class="lane">
-        <div class="lane-head"><h3>${esc(c.icon)} ${esc(c.label)}</h3>${items.length ? `<span class="muted">${items.filter((x) => !x.done).length}개</span>` : ''}</div>
-        ${items.length ? items.map((x) => taskRow(x)).join('') : '<div class="lane-empty">비어 있어요</div>'}
-      </div>`;
-    };
-
     return `<div class="stack">
       ${operationsTodayCard()}
       ${journeyCard()}
@@ -939,35 +952,6 @@
       ${checkMonth() && !checkinFor(checkMonth()) && allPeaks().length ? `<section class="card accent"><div class="row between"><div><h2>📈 ${Number(checkMonth().slice(5))}월 점검할 때예요</h2><p class="muted">한 달 동안 산을 얼마나 올랐는지 1분만.</p></div><button class="btn primary sm" data-act="go-checkin">점검하기</button></div></section>` : ''}
       ${now.getDay() === 0 ? `<section class="card accent"><div class="row between"><div><h2>📝 오늘은 주간 리뷰 날</h2><p class="muted">5분만 써도 다음 주가 달라져요.</p></div><button class="btn primary sm" data-act="go" data-to="review">리뷰하기</button></div></section>` : ''}
 
-      <section class="card">
-        <div class="card-head"><h2>✅ 오늘 할 일</h2><button class="btn sm ghost" data-act="go-cats">종류 바꾸기</button></div>
-        ${(() => { const n = state.tasks.filter((x) => !x.done && x.due && x.due <= t).length; return n ? `<p class="due-count">🔴 오늘까지 해야 할 일 ${n}개</p>` : ''; })()}
-        ${pendingPeak && findPeak(pendingPeak) ? `<div class="peak-link">⛰️ <b>${esc(findPeak(pendingPeak).text)}</b>${pendingStep && findStep(findPeak(pendingPeak), pendingStep) ? ` › ${esc(findStep(findPeak(pendingPeak), pendingStep).text)}` : ''}을(를) 위한 일로 넣어요. 끝내면 작은 목표도 함께 체크돼요. 종류를 고르고 <b>추가</b>를 누르세요. <button class="btn sm ghost" data-act="peak-unlink">연결 빼기</button></div>` : ''}
-        <form class="add-task" data-form="task">
-          <input name="task" placeholder="예: 치과 예약 10/7까지" autocomplete="off" id="task-input">
-          <button class="btn primary">추가</button>
-        </form>
-        <details class="ops-details" data-keep="task-options" ${taskOptionsOpen?'open':''}><summary>마감·종류·목표 설정</summary>
-        <div class="due-chips" role="radiogroup" aria-label="마감">
-          <span class="muted small">마감</span>
-          ${[['', '없음'], [today(), '오늘'], [addDays(today(), 1), '내일']].map(([v, l]) => `<button type="button" class="chip ${newDue === v ? 'on' : ''}" data-act="pick-due" data-v="${v}">${l}</button>`).join('')}
-          <button type="button" class="chip ${newDue && ![today(), addDays(today(), 1)].includes(newDue) ? 'on' : ''}" data-act="open-cal" data-id="new">📅 ${newDue && ![today(), addDays(today(), 1)].includes(newDue) ? shortDate(newDue) : '날짜'}</button>
-        </div>
-        <div class="row between" style="margin-top:6px"><span class="hint" style="margin:0">"10/7까지"라고 적으면 마감이 자동으로 들어가요</span><button type="button" class="btn sm ghost" data-act="park-input" title="틀 밖의 새 일은 일정 대신 보류함에">🅿️ 보류</button></div>
-        <div class="chips" style="margin-top:10px" role="radiogroup" aria-label="종류">
-          ${catList().map((c) => `<label class="chip-radio"><input type="radio" name="cat" value="${esc(c.id)}" data-act="pick-cat" ${newCat === c.id ? 'checked' : ''}><span>${esc(c.icon)} ${esc(c.label)}</span></label>`).join('')}
-        </div>
-        ${goals.length ? `<div class="row" style="margin-top:10px">
-          <span class="muted small">어느 1년 목표를 위한 일?</span>
-          <select data-act="pick-goal" style="flex:1;min-width:160px">
-            <option value="">선택 안 함</option>
-            ${goals.map((g) => `<option value="${g.id}" ${newGoal === g.id ? 'selected' : ''}>${esc(g.text)}</option>`).join('')}
-          </select>
-        </div>` : ''}
-        </details>
-        ${visible.length?catList().filter(c=>visible.some(x=>catOf(x.cat).id===c.id)).map(c=>lane(c)).join(''):'<p class="muted small">오늘로 지정한 일이나 마감이 없어요.</p>'}
-        <details class="ops-details"><summary>전체 대기 업무 ${backlog.length}개</summary>${catList().filter(c=>backlog.some(x=>catOf(x.cat).id===c.id)).map(c=>lane(c,backlog)).join('')}</details>
-      </section>
       ${assistantInboxCard()}
       <details class="card ops-details" data-keep="legacy" ${legacyOpen?'open':''}><summary>상세 관리 · 비전, 규칙, 연재, 실험</summary>
       ${(goals.length || weekItems.length || climbingAll().length || v.month.text) ? `<section class="card compass">
@@ -1296,10 +1280,11 @@
     const last = ymd(new Date(y, m, 0));
     const weeks = [];
     for (let ws = weekStart(`${calMonth}-01`); ws <= last; ws = addDays(ws, 7)) weeks.push(ws);
+    const goals=state.vision.goals.filter(g=>!g.done);
     const day = state.events.filter((e) => evVisible(e) && e.start <= calSel && evEnd(e) >= calSel).sort(evSort);
     const hol = holOf(calSel);
     // 고른 날의 할 일 = 그날로 넣은 일 + 마감이 그날인 일 + 그날 끝낸 일
-    const inDay = (x) => x.day === calSel || x.due === calSel || state.operations.focus[calSel]===x.id;
+    const inDay = (x) => x.day === calSel || x.due === calSel || focusIds(calSel).includes(x.id);
     const byDue = (a, b) => (a.due || '9999').localeCompare(b.due || '9999');
     const dayTasks = state.tasks.filter((x) => inDay(x) || (x.done && x.doneDate === calSel)).sort((a, b) => a.done - b.done || byDue(a, b));
     const openLeft = dayTasks.filter((x) => !x.done).length;
@@ -1344,6 +1329,7 @@
         </div>
         <div class="day-tasks">
           <div class="card-head"><h3>✅ ${who} 할 일</h3><span class="muted">${openLeft ? `${openLeft}개 남음` : ''}</span></div>
+          ${pendingPeak && findPeak(pendingPeak) ? `<div class="peak-link">⛰️ <b>${esc(findPeak(pendingPeak).text)}</b>${pendingStep && findStep(findPeak(pendingPeak), pendingStep) ? ` › ${esc(findStep(findPeak(pendingPeak), pendingStep).text)}` : ''}을(를) 위한 일로 넣어요. 끝내면 작은 목표도 함께 체크돼요. 종류를 고르고 <b>추가</b>를 누르세요. <button class="btn sm ghost" data-act="peak-unlink">연결 빼기</button></div>` : ''}
           <form class="add-task" data-form="task" data-day="${calSel}">
             <input name="task" placeholder="${who} 할 일 (예: 은행 서류 내기)" autocomplete="off" id="task-input">
             <button class="btn primary">추가</button>
@@ -1351,6 +1337,21 @@
           <div class="chips" style="margin-top:8px" role="radiogroup" aria-label="종류">
             ${catList().map((c) => `<label class="chip-radio"><input type="radio" name="cat" value="${esc(c.id)}" data-act="pick-cat" ${newCat === c.id ? 'checked' : ''}><span>${esc(c.icon)} ${esc(c.label)}</span></label>`).join('')}
           </div>
+          <details class="ops-details" data-keep="task-options" ${taskOptionsOpen?'open':''}><summary>마감·목표 설정</summary>
+        <div class="due-chips" role="radiogroup" aria-label="마감">
+          <span class="muted small">마감</span>
+          ${[['', '없음'], [today(), '오늘'], [addDays(today(), 1), '내일']].map(([v, l]) => `<button type="button" class="chip ${newDue === v ? 'on' : ''}" data-act="pick-due" data-v="${v}">${l}</button>`).join('')}
+          <button type="button" class="chip ${newDue && ![today(), addDays(today(), 1)].includes(newDue) ? 'on' : ''}" data-act="open-cal" data-id="new">📅 ${newDue && ![today(), addDays(today(), 1)].includes(newDue) ? shortDate(newDue) : '날짜'}</button>
+        </div>
+        <div class="row between" style="margin-top:6px"><span class="hint" style="margin:0">"10/7까지"라고 적으면 마감이 자동으로 들어가요</span><button type="button" class="btn sm ghost" data-act="park-input" title="틀 밖의 새 일은 일정 대신 보류함에">🅿️ 보류</button></div>
+        ${goals.length ? `<div class="row" style="margin-top:10px">
+          <span class="muted small">어느 1년 목표를 위한 일?</span>
+          <select data-act="pick-goal" style="flex:1;min-width:160px">
+            <option value="">선택 안 함</option>
+            ${goals.map((g) => `<option value="${g.id}" ${newGoal === g.id ? 'selected' : ''}>${esc(g.text)}</option>`).join('')}
+          </select>
+        </div>` : ''}
+        </details>
           <div style="margin-top:10px">${dayTasks.length ? dayTasks.map((x) => taskRow(x, unDay(x))).join('') : `<p class="empty">${who} 할 일이 아직 없어요.<br>위에 적거나, 아래 다른 할 일에서 가져와요.</p>`}</div>
         </div>
       </section>
@@ -1702,10 +1703,10 @@
       </section>` : ''}
 
       <section class="card ops-card"><div class="card-head"><h2>🌿 이번 주 운영 기록</h2></div>
-        ${weekDays(ws).filter(d=>state.operations.focus[d]||state.operations.recovery[d]?.length).map(d=>{
-          const f=state.tasks.find(x=>x.id===state.operations.focus[d]);
+        ${weekDays(ws).filter(d=>focusIds(d).some(Boolean)||state.operations.recovery[d]?.length).map(d=>{
+          const f=focusIds(d).map((id,rank)=>({task:state.tasks.find(x=>x.id===id),rank})).filter(x=>x.task);
           const h=Array.isArray(state.operations.recovery[d])?state.operations.recovery[d]:[];
-          return `<p class="ops-line"><b>${shortDate(d)}</b> ${f?esc(f.text)+(f.done?' · 완료':' · 진행/보류'):'핵심 미선택'}<br><span class="muted small">확보한 회복 시간: ${h.map(id=>HEALTH_ITEMS.find(x=>x[0]===id)?.[1]).filter(Boolean).join(' · ')||'기록 없음'}</span></p>`;
+          return `<p class="ops-line"><b>${shortDate(d)}</b> ${f.length?f.map(({task,rank})=>(rank+1)+'. '+esc(task.text)+(task.done?' ✓':'')).join(' · '):'핵심 미선택'}<br><span class="muted small">확보한 회복 시간: ${h.map(id=>HEALTH_ITEMS.find(x=>x[0]===id)?.[1]).filter(Boolean).join(' · ')||'기록 없음'}</span></p>`;
         }).join('')||'<p class="muted small">운영판에 기록하면 여기에 모여요.</p>'}
         <p class="hint">기록이 없는 날은 실패가 아니에요.</p>
       </section>
@@ -1972,6 +1973,7 @@
     const id = el.dataset.id;
     switch (el.dataset.act) {
       case 'go': return go(el.dataset.to);
+      case 'go-calendar-today': calSel=today();calMonth=monthKey(calSel);return go('cal');
       case 'open-legacy': legacyOpen=true; go('today'); document.querySelector('[data-keep=legacy]')?.scrollIntoView({block:'start'}); return;
       case 'event-ics': exportEventReminder(findEv(id)); return;
       case 'money-month': {const [y,m]=moneyMonth.split('-').map(Number);moneyMonth=ymd(new Date(y,m-1+Number(el.dataset.n),1)).slice(0,7);moneyEditId='';render();return;}
@@ -1997,13 +1999,13 @@
       }
       case 'cal-prev': case 'cal-next': {
         const [cy, cm] = calMonth.split('-').map(Number);
-        calMonth = ymd(new Date(cy, cm - 1 + (el.dataset.act === 'cal-next' ? 1 : -1), 1)).slice(0, 7);
+        newDue='';calMonth = ymd(new Date(cy, cm - 1 + (el.dataset.act === 'cal-next' ? 1 : -1), 1)).slice(0, 7);
         calSel = calMonth === monthKey(today()) ? today() : `${calMonth}-01`;
         render(); return;
       }
       case 'cal-filter': calFilterOpen = !calFilterOpen; render(); return;
-      case 'cal-today': calMonth = monthKey(today()); calSel = today(); render(); return;
-      case 'cal-day': calSel = el.dataset.d; render(); return;
+      case 'cal-today': newDue='';calMonth = monthKey(today()); calSel = today(); render(); return;
+      case 'cal-day': newDue='';calSel = el.dataset.d; render(); return;
       case 'journey-plan': openEvent(null,el.dataset.d||today(),true); return;
       case 'journey-add': openJourney(null,el.dataset.d||today()); return;
       case 'journey-edit': openJourney(id); return;
@@ -2085,7 +2087,7 @@
         const st = findStep(pk, el.dataset.sid) || curStep(pk);
         pendingPeak = id;
         pendingStep = st ? st.id : null;
-        go('today');
+        calSel=today();calMonth=monthKey(calSel);go('cal');
         const input = $('#task-input');
         if (input) { input.value = st ? st.text : pk.text; input.focus(); input.scrollIntoView({ block: 'center' }); }
         return;
@@ -2399,8 +2401,7 @@
       (async()=>{try{const restored=parseMoney(JSON.parse(await file.text()));if(!await ask('백업 파일의 돈 기록으로 지금 기록을 바꿀까요? 먼저 현재 백업을 내려받았는지 확인하세요.'))return;const warn=moneyWarning;moneyWarning='';if(!moneySave(restored)){moneyWarning=warn;return;}moneyEditId='';render();toast('돈 기록을 가져왔어요.');}catch{toast('읽을 수 없는 돈 기록 백업이에요.');}finally{el.value='';}})();return;
     }
     if (el.hasAttribute('data-ops-focus')) {
-      if (!el.value) delete state.operations.focus[today()];
-      else if (state.tasks.some(x=>x.id===el.value)) state.operations.focus[today()]=el.value;
+      setFocus(today(),Number(el.dataset.opsFocus),el.value);
       save(); render(); return;
     }
     if (el.dataset.act === 'pick-cat') { newCat = el.value; return; }
@@ -2594,7 +2595,7 @@
     if (kind === 'task') {
       let text = val('task');
       if (!text) return;
-      let due = f.dataset.day ? '' : newDue; // 달력에서 넣을 땐 마감 없이 그날 할 일로만
+      let due = newDue; // 선택한 경우에만 마감, 기본은 날짜별 할 일
       const parsed = dueFromText(text);
       if (parsed) { text = parsed.text; due = due || parsed.due; }
       state.tasks.push({ id: uid(), text, cat: newCat, goalId: newGoal || null, peakId: pendingPeak || null, stepId: (pendingPeak && pendingStep) || null, done: false, created: today(), doneDate: null, due: due || '', day: f.dataset.day || today() });
