@@ -3,7 +3,7 @@
 
   /* ---------- 기본 도구 ---------- */
   const KEY = 'life-dashboard-v1';
-  const APP_VERSION = '2026.12.25.5'; // 올릴 때마다 version.json 과 index.html 의 ?v= 도 같이 바꿈
+  const APP_VERSION = '2026.12.26.1'; // 올릴 때마다 version.json 과 index.html 의 ?v= 도 같이 바꿈
   const $ = (s, el = document) => el.querySelector(s);
   const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const uid = () => Math.random().toString(36).slice(2, 9) + Date.now().toString(36).slice(-4);
@@ -811,6 +811,13 @@
   function operationsTodayCard() {
     const t = today(), open = state.tasks.filter(x=>!x.done).sort((a,b)=>(a.day===t?0:1)-(b.day===t?0:1)||(a.due||'9999').localeCompare(b.due||'9999'));
     const focus = state.tasks.find(x=>x.id===state.operations.focus[t]);
+    // 달력의 날별 할 일을 그대로 후보로 사용한다. 데이터 복제/자동 선택 없이 날짜별로 구분.
+    const todayTasks=open.filter(x=>x.day===t||x.due===t);
+    const pastTasks=open.filter(x=>!todayTasks.includes(x)&&((x.day&&x.day<t)||(x.due&&x.due<t)));
+    const futureTasks=open.filter(x=>!todayTasks.includes(x)&&!pastTasks.includes(x)&&((x.day&&x.day>t)||(x.due&&x.due>t)));
+    const otherTasks=open.filter(x=>!todayTasks.includes(x)&&!pastTasks.includes(x)&&!futureTasks.includes(x));
+    const focusOption=x=>`<option value="${esc(x.id)}" ${focus?.id===x.id?'selected':''}>${esc(x.text)}${x.day?' · '+esc(shortDate(x.day)):''}${x.due?' · 마감 '+esc(shortDate(x.due)):''}</option>`;
+    const focusGroup=(label,list)=>list.length?`<optgroup label="${esc(label)} (${list.length})">${list.map(focusOption).join('')}</optgroup>`:'';
     const due = open.filter(x=>x.due && x.due<=t);
     const events = state.events.filter(x=>x.start<=t && evEnd(x)>=t).sort(evSort);
     const recovery = Array.isArray(state.operations.recovery[t]) ? state.operations.recovery[t] : [];
@@ -823,7 +830,8 @@
       ${week.length?`<p class="ops-week muted small">이번 주 핵심: ${esc(week[0])}</p>`:''}
       <h3>오늘 집중할 일 하나</h3>
       ${focus?`<div class="ops-focus"><strong>${esc(focus.text)}</strong>${focus.done?'<span class="tag done-tag">완료</span>':`<button class="btn sm primary" data-act="toggle-task" data-id="${esc(focus.id)}">완료</button>`}</div>`:'<p class="muted small">아직 선택하지 않았어요. 기존 할 일에서 하나만 선택하세요.</p>'}
-      <label class="field"><span>집중할 일 선택 · 자동 변경하지 않아요</span><select data-ops-focus aria-label="오늘 집중할 일"><option value="">선택 안 함</option>${focus?.done?`<option value="${esc(focus.id)}" selected>${esc(focus.text)} (완료)</option>`:''}${open.map(x=>`<option value="${esc(x.id)}" ${focus?.id===x.id?'selected':''}>${esc(x.text)}${x.due?' · '+shortDate(x.due):''}</option>`).join('')}</select></label>
+      <label class="field"><span>집중할 일 선택 · 달력과 자동 연결</span><select data-ops-focus aria-label="오늘 집중할 일"><option value="">선택 안 함</option>${focus?.done?`<option value="${esc(focus.id)}" selected>${esc(focus.text)} (완료)</option>`:''}${focusGroup('오늘 달력의 할 일',todayTasks)}${focusGroup('지난 날 미완료·밀린 마감',pastTasks)}${focusGroup('앞으로 예정된 할 일',futureTasks)}${focusGroup('날짜 없는 다른 할 일',otherTasks)}</select></label>
+      <p class="hint">달력에 넣은 할 일은 날짜에 맞춰 후보 목록에 자동으로 들어와요. 선택한 집중할 일은 그대로 유지돼요.</p>
       <h3>오늘 일정 · 마감</h3>
       ${events.length?events.slice(0,2).map(x=>`<p class="ops-line">📅 ${esc(x.time||'종일')} · ${esc(x.title)}</p>`).join(''):'<p class="muted small">앱에 기록된 오늘 일정 없음</p>'}
       ${due.length?due.slice(0,2).map(x=>`<p class="ops-line">⏰ ${esc(x.text)} <span class="muted small">${esc(shortDate(x.due))}</span></p>`).join(''):'<p class="muted small">오늘까지 기록된 미완료 마감 없음</p>'}
@@ -2591,7 +2599,8 @@
       const parsed = dueFromText(text);
       if (parsed) { text = parsed.text; due = due || parsed.due; }
       state.tasks.push({ id: uid(), text, cat: newCat, goalId: newGoal || null, peakId: pendingPeak || null, stepId: (pendingPeak && pendingStep) || null, done: false, created: today(), doneDate: null, due: due || '', day: f.dataset.day || today() });
-      if (due) toast(`📅 ${shortDate(due)}까지로 넣었어요`);
+      if (f.dataset.day) toast(f.dataset.day===today()?'오늘 할 일 · 집중 후보에 추가했어요':f.dataset.day<today()?'지난 날짜 할 일 · 미완료 집중 후보에 추가했어요':`📅 ${shortDate(f.dataset.day)} 할 일 · 집중 목록에 연결했어요`);
+      else if (due) toast(`📅 ${shortDate(due)}까지로 넣었어요`);
       newDue = '';
       pendingPeak = null;
       pendingStep = null;
