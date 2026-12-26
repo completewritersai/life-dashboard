@@ -3,7 +3,7 @@
 
   /* ---------- 기본 도구 ---------- */
   const KEY = 'life-dashboard-v1';
-  const APP_VERSION = '2026.12.26.3'; // 올릴 때마다 version.json 과 index.html 의 ?v= 도 같이 바꿈
+  const APP_VERSION = '2026.12.26.4'; // 올릴 때마다 version.json 과 index.html 의 ?v= 도 같이 바꿈
   const $ = (s, el = document) => el.querySelector(s);
   const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const uid = () => Math.random().toString(36).slice(2, 9) + Date.now().toString(36).slice(-4);
@@ -868,21 +868,42 @@
   const journeyFind = id => state.operations.journey.find(r=>r.id===id);
   const journeyRow = r => `<button type="button" class="journey-row" data-act="journey-edit" data-id="${esc(r.id)}"><span class="journey-date">${r.date.slice(0,4)}년 ${esc(shortDate(r.date))}${r.minutes?' · '+r.minutes+'분':''}</span><strong>${esc(r.action)}</strong>${r.feeling?`<span class="journey-feeling">${esc(r.feeling)}</span>`:''}<span class="muted small">기록 열기 ›</span></button>`;
   let journeyHistoryOpen = false;
-  document.addEventListener('toggle',e=>{if(e.target.dataset?.keep==='journey-history')journeyHistoryOpen=e.target.open;},true);
+  const journeyIcon = action => {
+    if (/헬스|운동|요가|필라테스|스트레칭/.test(action)) return '🏋️';
+    if (/산책|걷기/.test(action)) return '🌿';
+    if (/독서|책 읽/.test(action)) return '📖';
+    if (/음악/.test(action)) return '🎵';
+    if (/커피|카페|차 마시/.test(action)) return '☕';
+    if (/음식|맛집/.test(action)) return '🍴';
+    return '♡';
+  };
+  function journeyTimeline(records) {
+    const groups = new Map();
+    for (const r of records) {
+      if (!groups.has(r.date)) groups.set(r.date, []);
+      groups.get(r.date).push(r);
+    }
+    return `<div class="journey-timeline">${[...groups].map(([date,items])=>{
+      const d=parseYmd(date), year=d.getFullYear()===parseYmd(today()).getFullYear()?'':d.getFullYear()+'년 ';
+      return `<div class="journey-group"><time class="journey-day-label" datetime="${esc(date)}">${year}${d.getMonth()+1}월 ${d.getDate()}일 ${DAYS[d.getDay()]}요일</time>
+        ${items.map(r=>`<button type="button" class="journey-row journey-memory" data-act="journey-edit" data-id="${esc(r.id)}" aria-label="${esc(r.action)} 기록 열기"><span class="journey-memory-head"><strong><span aria-hidden="true">${journeyIcon(r.action)}</span> ${esc(r.action)}</strong>${r.minutes?`<span class="journey-duration">${r.minutes}분</span>`:''}<span class="journey-chevron" aria-hidden="true">›</span></span>${r.feeling?`<span class="journey-feeling">${esc(r.feeling)}</span>`:''}</button>`).join('')}
+      </div>`;
+    }).join('')}</div>`;
+  }
   function journeyCard() {
     const t=today();
     const upcoming=state.events.filter(e=>e.personal===true&&evEnd(e)>=t&&e.start<=addDays(t,7)).sort((a,b)=>a.start.localeCompare(b.start)||evSort(a,b));
     const records=journeyList();
-    return `<section class="card journey-card" id="journey"><div class="card-head"><h2>🌱 I Like</h2></div>
+    return `<section class="card journey-card" id="journey"><div class="card-head"><h2>🌱 I Like</h2><details class="journey-info"><summary aria-label="기록 저장 및 백업 안내" title="기록 저장 및 백업 안내">ⓘ</summary><p class="journey-info-panel">기록은 기존 기기 기록과 백업에 포함돼요. 비서 동기화를 켠 경우 비공개 저장소에도 포함되니 민감한 내용은 생략해도 돼요.</p></details></div>
       <p class="hint">성과나 돈과 상관없이, 오직 나를 위한 시간. 하고 싶은 게 없으면 쉬어도 괜찮아요.</p>
       ${upcoming.length?upcoming.slice(0,3).map(e=>`<p class="journey-upcoming">♡ ${esc(shortDate(e.start))}${e.time?' '+esc(e.time):''} · ${esc(e.title)}</p>`).join(''):'<p class="muted small">가까운 나만의 일정이 없어요. 마음이 끌릴 때 추가해도 돼요.</p>'}
       <div class="row journey-actions"><button class="btn sm" data-act="journey-plan" data-d="${t}">♡ 나만의 시간 잡기</button><button class="btn sm primary" data-act="journey-add" data-d="${t}">+ 경험 기록</button></div>
-      ${records.length?`<h3>마음에 남은 순간</h3>${records.slice(0,2).map(journeyRow).join('')}${records.length>2?`<details class="ops-details" data-keep="journey-history" ${journeyHistoryOpen?'open':''}><summary>지난 기록 더 보기</summary>${records.slice(2).map(journeyRow).join('')}</details>`:''}`:'<p class="hint">산책, 책, 새로운 음식, 아무것도 하지 않은 시간도 천천히 쌓아가요.</p>'}
-      <p class="hint">기록은 기존 기기 기록과 백업에 포함돼요. 비서 동기화를 켠 경우 비공개 저장소에도 포함되니 민감한 내용은 생략해도 돼요.</p>
+      ${records.length?`<div class="journey-moments-head"><h3>마음에 남은 순간</h3>${records.length>3?`<button type="button" class="journey-history-toggle" data-act="journey-history-toggle" aria-expanded="${journeyHistoryOpen}" aria-controls="journey-moments-list">${journeyHistoryOpen?'접기':'전체 보기'} <span aria-hidden="true">${journeyHistoryOpen?'⌃':'›'}</span></button>`:''}</div><div id="journey-moments-list">${journeyTimeline(journeyHistoryOpen?records:records.slice(0,3))}</div>`:'<p class="hint">산책, 책, 새로운 음식, 아무것도 하지 않은 시간도 천천히 쌓아가요.</p>'}
+
     </section>`;
   }
   const JOURNEY_QUICK = ['산책','독서','음악 듣기','맛있는 음식','새로운 경험','아무것도 하지 않기'];
-  function openJourney(id,d) {
+  function openJourney(id,d,showFull=false) {
     const r=id?journeyFind(id):{date:d||today(),action:'',minutes:null,feeling:''};
     if(!r||localLoadError)return;
     const dlg=$('#dlg');
@@ -894,7 +915,7 @@
       ${id?'':`<p class="hint">한 번 누르면 바로 저장돼요.</p>
       <div class="journey-quick">${quick.map(action=>`<button type="button" class="btn sm" data-act="journey-quick" data-value="${esc(action)}">${esc(action)}</button>`).join('')}</div>`}
       <label class="field"><span>${id?'나를 위해 한 것':'또는 직접 한 줄'}</span><input name="action" value="${esc(r.action)}" maxlength="160" placeholder="예: 햇볕 쬐기" required autocomplete="off"></label>
-      <details class="journey-extra"><summary>날짜·시간·느낌 (선택)</summary>
+      <details class="journey-extra" ${showFull?'open':''}><summary>날짜·시간·느낌 (선택)</summary>
         <label class="field"><span>날짜</span><input name="date" type="date" value="${esc(r.date)}" max="${today()}" required></label>
         <label class="field"><span>내가 보낸 시간 (분)</span><input name="minutes" type="number" inputmode="numeric" min="1" max="1440" step="1" value="${r.minutes??''}" placeholder="모르면 비워도 돼요"></label>
         <label class="field"><span>어떤 느낌이었어?</span><textarea name="feeling" maxlength="500" placeholder="한 줄이면 충분해요.">${esc(r.feeling)}</textarea></label>
@@ -2008,7 +2029,8 @@
       case 'cal-day': newDue='';calSel = el.dataset.d; render(); return;
       case 'journey-plan': openEvent(null,el.dataset.d||today(),true); return;
       case 'journey-add': openJourney(null,el.dataset.d||today()); return;
-      case 'journey-edit': openJourney(id); return;
+      case 'journey-edit': openJourney(id,undefined,!!el.closest('.journey-timeline')); return;
+      case 'journey-history-toggle': journeyHistoryOpen=!journeyHistoryOpen; render(); document.querySelector('[data-act=journey-history-toggle]')?.focus({preventScroll:true}); return;
       case 'journey-quick': {
         const f=el.closest('form[data-form=journey]');
         if(!f||f.dataset.id||!el.dataset.value||localLoadError)return;
