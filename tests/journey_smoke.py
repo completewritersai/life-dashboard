@@ -50,12 +50,11 @@ with sync_playwright() as p:
    f.locator('[name=date]').fill(earlier)
   f.get_by_role('button',name='저장').click()
  expect(page.locator('#journey .journey-row')).to_have_count(3)
- page.get_by_text('지난 기록 더 보기').click()
  row=page.locator('#journey .journey-row').filter(has_text='산책')
  expect(row).to_be_visible()
  row.click()
  f=page.locator('form[data-form=journey]')
- f.get_by_text('날짜·시간·느낌 (선택)',exact=True).click()
+ expect(f.locator('[name=feeling]')).to_be_visible()
  f.locator('[name=feeling]').fill('또 하고 싶다')
  f.get_by_role('button',name='저장').click()
  expect(page.locator('#journey .journey-row').filter(has_text='산책')).to_contain_text('또 하고 싶다')
@@ -97,6 +96,13 @@ with sync_playwright() as p:
  items=page.evaluate("JSON.parse(localStorage.getItem('life-dashboard-v1')).operations.journey")
  assert len([x for x in items if x['action']=='커피 향' and x['date']==date])==2
  assert [x for x in items if x['action']=='산책'][0]['minutes']==20
+ expect(page.locator('#journey .journey-memory')).to_have_count(3)
+ expect(page.locator('#journey .journey-day-label')).to_have_count(1)
+ page.get_by_role('button',name='전체 보기').click()
+ expect(page.locator('#journey .journey-memory')).to_have_count(5)
+ expect(page.locator('#journey .journey-day-label')).to_have_count(2)
+ page.get_by_role('button',name='접기').click()
+ expect(page.locator('#journey .journey-memory')).to_have_count(3)
 
  page.locator('[data-tab=more]').click()
  page.locator('[data-to=review]').click()
