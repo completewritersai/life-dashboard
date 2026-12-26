@@ -44,7 +44,7 @@ with sync_playwright() as p:
  def local(page,key='life-dashboard-v1'):
   return page.evaluate('(k)=>JSON.parse(localStorage.getItem(k))',key)
  # daily focus appears in both views, not just Today.
- page,errors=seed();page.goto(BASE);page.locator('[data-tab=today]').click();page.locator('[data-ops-focus]').select_option('local');page.locator('[data-tab=cal]').click()
+ page,errors=seed();page.goto(BASE);page.locator('[data-tab=today]').click();page.locator('[data-ops-focus=\"0\"]').select_option('local');page.locator('[data-tab=cal]').click()
  expect(page.locator('.day-tasks')).to_contain_text('내 기기 기록')
  assert not errors,errors;page.close()
  # Conflict: one failed PUT, never retries with newer SHA. Local/remote remain intact.

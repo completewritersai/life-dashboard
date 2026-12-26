@@ -36,10 +36,10 @@ with sync_playwright() as p:
  expect(page.locator('.ops-proposal img')).to_have_count(0)
  page.get_by_role('button',name='운동',exact=True).click()
  expect(page.get_by_role('button',name='✓ 운동')).to_have_attribute('aria-pressed','true')
- page.locator('[data-ops-focus]').select_option('old-task')
- expect(page.locator('.ops-focus')).to_contain_text('기존 중요 업무')
- page.locator('.ops-focus').get_by_role('button',name='완료',exact=True).click()
- expect(page.locator('.ops-focus')).to_contain_text('완료')
+ page.locator('[data-ops-focus=\"0\"]').select_option('old-task')
+ expect(page.locator('[data-focus-row=\"0\"]')).to_contain_text('기존 중요 업무')
+ page.locator('[data-focus-row=\"0\"]').get_by_role('button',name='완료',exact=True).click()
+ expect(page.locator('[data-focus-row=\"0\"]')).to_contain_text('완료')
  page.locator('[data-act=inbox-accept][data-id=proposal-1]').click()
  state=page.evaluate("JSON.parse(localStorage.getItem('life-dashboard-v1'))")
  assert sum(t.get('assistantProposalId')=='proposal-1' for t in state['tasks'])==1
@@ -54,7 +54,7 @@ with sync_playwright() as p:
  expect(page.locator('#assistant-inbox')).to_contain_text('확인 완료',timeout=10000)
  assert page.locator('[data-act=inbox-accept][data-id=proposal-1]').count()==0
  page.reload()
- expect(page.locator('.ops-focus')).to_contain_text('완료')
+ expect(page.locator('[data-focus-row=\"0\"]')).to_contain_text('완료')
  expect(page.get_by_role('button',name='✓ 운동')).to_have_attribute('aria-pressed','true')
  expect(page.locator('#assistant-inbox')).to_contain_text('확인 완료')
  assert page.locator('[data-act=inbox-accept][data-id=proposal-1]').count()==0
