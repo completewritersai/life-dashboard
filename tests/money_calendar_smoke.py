@@ -40,6 +40,20 @@ with sync_playwright() as p:
  expect(page.locator('.money-head')).to_contain_text('150,000원')
  page.get_by_text('이번 달 돈 계획 · 빚·저축·투자',exact=True).click()
  plan=page.locator('form[data-form=money-plan]')
+ # Inspect mobile form geometry: both grids have identical row gaps, sections and save button never touch.
+ gaps=plan.evaluate("""el => {
+   const grid = el.querySelectorAll('.grid2'), rect=x=>x.getBoundingClientRect();
+   const gap = (a,b) => Math.round(rect(b).top-rect(a).bottom);
+   return {top: gap(grid[0],el.querySelector('.money-balance')),
+     section:gap(el.querySelectorAll('.money-row')[2],el.querySelector('h3')),
+     balance:gap(el.querySelector('h3 + .hint'),grid[1]),
+     save:gap(grid[1],el.querySelector('button.btn.block')),
+     rows:[gap(grid[0].children[0],grid[0].children[2]),gap(grid[1].children[0],grid[1].children[2])],
+     cols:[...grid].map(g=>Math.round(rect(g.children[1]).left-rect(g.children[0]).right))};
+ }""")
+ assert gaps=={'top':16,'section':18,'balance':12,'save':16,'rows':[14,14],'cols':[10,10]},gaps
+ if os.environ.get('TEST_MONEY_PLAN_SCREENSHOT'):plan.screenshot(path=os.environ['TEST_MONEY_PLAN_SCREENSHOT'])
+
  for key,amount in [('income',1200000),('fixed',200000),('principal',200000),('saving',100000),('invest',50000),('debt',1200000),('emergency',300000)]:
   plan.locator('input[name='+key+']').fill(str(amount))
  plan.get_by_role('button',name='월 계획 저장').click()

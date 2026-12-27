@@ -723,3 +723,14 @@ input[type=date]::-webkit-date-and-time-value, input[type=time]::-webkit-date-an
   .journey-duration,.journey-chevron { color:#c4b0d4; }
   .journey-timeline .journey-feeling { color:#d9cde6; }
 }
+
+/* Money forms: consistent input gaps and clear section separation. */
+.money-plan form[data-form="money-plan"] { margin-top: 12px; }
+.money-plan .grid2 { gap: 14px 10px; }
+.money-plan .grid2 .field { margin: 0; min-width: 0; }
+.money-plan form > .money-balance { margin: 16px 0 4px; }
+.money-plan form > h3 { margin-top: 18px; }
+.money-plan form > h3 + .hint { margin: 5px 0 12px; }
+.money-plan form > .btn.block, #money-entry > .btn.block { margin-top: 16px; }
+#money-entry .grid2 .field { margin-top: 0; min-width: 0; }
+#money-entry .grid2 input, #money-entry .grid2 select { min-width: 0; }
