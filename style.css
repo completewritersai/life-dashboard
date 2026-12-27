@@ -747,3 +747,9 @@ input[type=date]::-webkit-date-and-time-value, input[type=time]::-webkit-date-an
 .money-week-row:last-child { border-bottom:0; }
 .money-week-row.current { background:var(--soft); border-radius:8px; padding:9px 8px; }
 .money-week-row b { text-align:right; flex:none; }
+
+/* Calendar day tasks: keep only completion, task, category, and deletion. */
+.task .task-category { margin: 4px 0 0; white-space: normal; overflow-wrap: anywhere; font-weight: 600; text-decoration: none; }
+.task-compact .task-category { display: table; }
+.task-compact .icon-btn { flex: none; }
+.task-compact .task-text { min-height: 26px; }

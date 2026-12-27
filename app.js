@@ -696,7 +696,7 @@
   let moneyWarning='', money=emptyMoney();
   try { const raw=localStorage.getItem(MONEY_KEY); if(raw) money=parseMoney(JSON.parse(raw)); }
   catch { moneyWarning='기존 돈 기록을 읽지 못했어요. 덮어쓰지 않도록 저장을 중지했어요. 백업부터 확인해 주세요.'; }
-  let moneyMonth=monthKey(), legacyOpen=false, taskOptionsOpen=false;
+  let moneyMonth=monthKey(), legacyOpen=false;
   function moneySave(next=money) {
     if (moneyWarning) { toast(moneyWarning); return false; }
     try { localStorage.setItem(MONEY_KEY,JSON.stringify(next)); money=next; return true; }
@@ -780,7 +780,6 @@
   document.addEventListener('toggle',e=>{
     const k=e.target.dataset?.keep;
     if(k==='legacy') legacyOpen=e.target.open;
-    if(k==='task-options') taskOptionsOpen=e.target.open;
     if(k==='money-plan') moneyPlanOpen=e.target.open;
     if(k==='money-history') moneyHistoryOpen=e.target.open;
   },true);
@@ -1226,15 +1225,16 @@
   }
 
   // extra: 지우기 버튼 앞에 붙일 버튼 (할 일 탭의 '오늘로'·'빼기')
-  function taskRow(x, extra = '') {
+  function taskRow(x, extra = '', compact = false) {
     const t = today();
     const g = x.goalId && goalName(x.goalId);
     const pk = x.peakId && findPeak(x.peakId);
+    const cat = catOf(x.cat);
     const urgent = !x.done && x.due ? (x.due === t ? 'due-today' : x.due < t ? 'due-over' : '') : '';
-    return `<div class="task ${x.done ? 'done' : ''} ${urgent}">
+    return `<div class="task ${compact ? 'task-compact' : ''} ${x.done ? 'done' : ''} ${urgent}">
       <input type="checkbox" data-act="toggle-task" data-id="${x.id}" ${x.done ? 'checked' : ''} aria-label="완료">
-      <span class="t"><textarea class="task-text grow-text" rows="1" data-task-text="${x.id}" aria-label="할 일 내용">${esc(x.text)}</textarea>${g ? `<span class="tag">🎯 ${esc(g)}</span>` : ''}${pk ? `<span class="tag">⛰️ ${esc(pk.text)}${findStep(pk, x.stepId) ? ` › ${esc(findStep(pk, x.stepId).text)}` : ''}</span>` : ''}${x.due ? `<span class="due-line">${x.done ? dueTag(x) : `<button type="button" class="due-pick" data-act="open-cal" data-id="${x.id}" aria-label="마감 날짜 바꾸기">${dueTag(x)}</button>`}</span>` : ''}${!x.done && x.day === t && !extra ? '<span class="tag today-tag">☀️ 오늘 할 일</span>' : ''}</span>
-      ${!x.due && !x.done ? `<button type="button" class="due-pick" data-act="open-cal" data-id="${x.id}" aria-label="마감 날짜 넣기"><span class="due-add">📅</span></button>` : ''}
+      <span class="t"><textarea class="task-text grow-text" rows="1" data-task-text="${x.id}" aria-label="할 일 내용">${esc(x.text)}</textarea><span class="tag task-category">${esc(cat?.label || '기타')}</span>${!compact && g ? `<span class="tag">🎯 ${esc(g)}</span>` : ''}${!compact && pk ? `<span class="tag">⛰️ ${esc(pk.text)}${findStep(pk, x.stepId) ? ` › ${esc(findStep(pk, x.stepId).text)}` : ''}</span>` : ''}${!compact && x.due ? `<span class="due-line">${x.done ? dueTag(x) : `<button type="button" class="due-pick" data-act="open-cal" data-id="${x.id}" aria-label="마감 날짜 바꾸기">${dueTag(x)}</button>`}</span>` : ''}${!compact && !x.done && x.day === t && !extra ? '<span class="tag today-tag">☀️ 오늘 할 일</span>' : ''}</span>
+      ${!compact && !x.due && !x.done ? `<button type="button" class="due-pick" data-act="open-cal" data-id="${x.id}" aria-label="마감 날짜 넣기"><span class="due-add">📅</span></button>` : ''}
       ${extra}
       <button class="icon-btn" data-act="del-task" data-id="${x.id}" aria-label="삭제">✕</button>
     </div>`;
@@ -1325,7 +1325,6 @@
     const last = ymd(new Date(y, m, 0));
     const weeks = [];
     for (let ws = weekStart(`${calMonth}-01`); ws <= last; ws = addDays(ws, 7)) weeks.push(ws);
-    const goals=state.vision.goals.filter(g=>!g.done);
     const day = state.events.filter((e) => evVisible(e) && e.start <= calSel && evEnd(e) >= calSel).sort(evSort);
     const hol = holOf(calSel);
     // 고른 날의 할 일 = 그날로 넣은 일 + 마감이 그날인 일 + 그날 끝낸 일
@@ -1338,8 +1337,6 @@
     const rest = state.tasks.filter((x) => !x.done && !inDay(x) && !late.includes(x)).sort(byDue);
     const who = calSel === t ? '오늘' : '이 날';
     const toDay = (x) => `<button type="button" class="btn sm" data-act="task-day" data-id="${x.id}">☀️ ${who}로</button>`;
-    // 마감이 그날인 일은 마감 날짜를 바꿔야 빠지므로 '빼기'는 그날로 넣은 일에만
-    const unDay = (x) => (!x.done && x.day === calSel && x.due !== calSel ? `<button type="button" class="btn sm ghost" data-act="task-unday" data-id="${x.id}" title="${who} 할 일에서 빼기">빼기</button>` : ' ');
     const filtered = !cv.holidays || !cv.due || cv.hiddenColors.length > 0;
     return `<div class="stack">
       ${isStandalone() && isEmptyState() ? `<section class="card accent"><h2>사파리에서 쓰던 기록이 안 보이나요?</h2>
@@ -1382,22 +1379,7 @@
           <div class="chips" style="margin-top:8px" role="radiogroup" aria-label="종류">
             ${catList().map((c) => `<label class="chip-radio"><input type="radio" name="cat" value="${esc(c.id)}" data-act="pick-cat" ${newCat === c.id ? 'checked' : ''}><span>${esc(c.icon)} ${esc(c.label)}</span></label>`).join('')}
           </div>
-          <details class="ops-details" data-keep="task-options" ${taskOptionsOpen?'open':''}><summary>마감·목표 설정</summary>
-        <div class="due-chips" role="radiogroup" aria-label="마감">
-          <span class="muted small">마감</span>
-          ${[['', '없음'], [today(), '오늘'], [addDays(today(), 1), '내일']].map(([v, l]) => `<button type="button" class="chip ${newDue === v ? 'on' : ''}" data-act="pick-due" data-v="${v}">${l}</button>`).join('')}
-          <button type="button" class="chip ${newDue && ![today(), addDays(today(), 1)].includes(newDue) ? 'on' : ''}" data-act="open-cal" data-id="new">📅 ${newDue && ![today(), addDays(today(), 1)].includes(newDue) ? shortDate(newDue) : '날짜'}</button>
-        </div>
-        <div class="row between" style="margin-top:6px"><span class="hint" style="margin:0">"10/7까지"라고 적으면 마감이 자동으로 들어가요</span><button type="button" class="btn sm ghost" data-act="park-input" title="틀 밖의 새 일은 일정 대신 보류함에">🅿️ 보류</button></div>
-        ${goals.length ? `<div class="row" style="margin-top:10px">
-          <span class="muted small">어느 1년 목표를 위한 일?</span>
-          <select data-act="pick-goal" style="flex:1;min-width:160px">
-            <option value="">선택 안 함</option>
-            ${goals.map((g) => `<option value="${g.id}" ${newGoal === g.id ? 'selected' : ''}>${esc(g.text)}</option>`).join('')}
-          </select>
-        </div>` : ''}
-        </details>
-          <div style="margin-top:10px">${dayTasks.length ? dayTasks.map((x) => taskRow(x, unDay(x))).join('') : `<p class="empty">${who} 할 일이 아직 없어요.<br>위에 적거나, 아래 다른 할 일에서 가져와요.</p>`}</div>
+          <div style="margin-top:10px">${dayTasks.length ? dayTasks.map((x) => taskRow(x, '', true)).join('') : `<p class="empty">${who} 할 일이 아직 없어요.<br>위에 적거나, 아래 다른 할 일에서 가져와요.</p>`}</div>
         </div>
       </section>
 
@@ -2645,10 +2627,10 @@
     if (kind === 'task') {
       let text = val('task');
       if (!text) return;
-      let due = newDue; // 선택한 경우에만 마감, 기본은 날짜별 할 일
-      const parsed = dueFromText(text);
+      let due = f.dataset.day ? '' : newDue; // 달력 입력은 고른 날짜의 할 일
+      const parsed = f.dataset.day ? null : dueFromText(text);
       if (parsed) { text = parsed.text; due = due || parsed.due; }
-      state.tasks.push({ id: uid(), text, cat: newCat, goalId: newGoal || null, peakId: pendingPeak || null, stepId: (pendingPeak && pendingStep) || null, done: false, created: today(), doneDate: null, due: due || '', day: f.dataset.day || today() });
+      state.tasks.push({ id: uid(), text, cat: newCat, goalId: f.dataset.day ? null : (newGoal || null), peakId: pendingPeak || null, stepId: (pendingPeak && pendingStep) || null, done: false, created: today(), doneDate: null, due: due || '', day: f.dataset.day || today() });
       if (f.dataset.day) toast(f.dataset.day===today()?'오늘 할 일 · 집중 후보에 추가했어요':f.dataset.day<today()?'지난 날짜 할 일 · 미완료 집중 후보에 추가했어요':`📅 ${shortDate(f.dataset.day)} 할 일 · 집중 목록에 연결했어요`);
       else if (due) toast(`📅 ${shortDate(due)}까지로 넣었어요`);
       newDue = '';
