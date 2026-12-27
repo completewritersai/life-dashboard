@@ -1,0 +1,57 @@
+from playwright.sync_api import sync_playwright, expect
+import os,datetime,json
+tz=datetime.timezone(datetime.timedelta(hours=9))
+with sync_playwright() as p:
+ b=p.chromium.launch(executable_path=os.environ.get('CHROMIUM_PATH') or None,args=['--no-sandbox'])
+ page=b.new_page(viewport={'width':390,'height':844},device_scale_factor=1,is_mobile=True,has_touch=True,timezone_id='Asia/Seoul')
+ errors=[];page.on('pageerror',lambda e:errors.append(str(e)))
+ page.clock.install(time=datetime.datetime(2026,12,31,18,0,tzinfo=tz))
+ page.goto(os.environ.get('TEST_BASE_URL','http://127.0.0.1:8765/')+'#money')
+ form=page.locator('form[data-form=money-entry]')
+ expect(form.locator('[name=date]')).not_to_be_visible()
+ expect(form.locator('[name=type]')).not_to_be_visible()
+ expect(form.locator('[name=note]')).not_to_be_visible()
+ expect(form.locator('[data-money-entry-context]')).to_have_text('오늘 · 생활비')
+ if os.environ.get('TEST_QUICK_SCREENSHOT'):form.screenshot(path=os.environ['TEST_QUICK_SCREENSHOT'])
+ form.locator('[name=amount]').fill('4200')
+ form.get_by_role('button',name='저장',exact=True).click()
+ def money():
+  return page.evaluate("JSON.parse(localStorage.getItem('life-dashboard-money-v1'))")
+ a=money()['entries'][0]
+ assert (a['date'],a['type'],a['amount'],a['note'])==('2026-12-31','living',4200,'')
+ expect(form.locator('[name=date]')).not_to_be_visible()
+ def add(kind,date,amount,note=''):
+  form.get_by_text('날짜·종류·메모 (선택)',exact=True).click()
+  form.locator('[name=type]').select_option(kind)
+  form.locator('[name=date]').fill(date)
+  form.locator('[name=amount]').fill(str(amount))
+  form.locator('[name=note]').fill(note)
+  form.get_by_role('button',name='저장',exact=True).click()
+ add('fixed','2026-12-29',10000,'비용')
+ add('principal','2026-12-30',7000)
+ add('saving','2026-12-31',9000)
+ add('invest','2026-12-31',4000)
+ add('income','2026-12-31',90000)
+ add('interest','2027-01-01',300)
+ # Full week crosses year. Only living/fixed/interest are expenses.
+ week=page.locator('.money-week-row[data-week-start="2026-12-28"]')
+ expect(week).to_contain_text('14,500원')
+ expect(week).to_contain_text('12/28~1/3')
+ page.get_by_role('button',name='이전 달').click()
+ expect(week).to_contain_text('14,500원')
+ expect(form.locator('[data-money-entry-context]')).to_have_text('오늘 · 생활비')
+ # Edit existing fixed transaction: existing details visible and date/type preserved.
+ page.get_by_text('거래 기록 6개',exact=True).click()
+ page.locator('.money-row').filter(has_text='비용').get_by_role('button',name='수정',exact=True).click()
+ expect(form.locator('[name=date]')).to_be_visible()
+ expect(form.locator('[name=type]')).to_have_value('fixed')
+ form.locator('[name=amount]').fill('11000')
+ form.get_by_role('button',name='수정 저장').click()
+ expect(week).to_contain_text('15,500원')
+ assert len(money()['entries'])==7
+ assert all('moneySummary' not in e for e in money()['entries'])
+ page.reload()
+ expect(week).to_contain_text('15,500원')
+ assert not errors,errors
+ print('PASS: one-amount default, optional details, weekly Monday-Sunday and year boundary, exclusion of non-expenses, edit and reload.')
+ b.close()

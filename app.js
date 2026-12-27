@@ -3,7 +3,7 @@
 
   /* ---------- 기본 도구 ---------- */
   const KEY = 'life-dashboard-v1';
-  const APP_VERSION = '2026.12.27.1'; // 올릴 때마다 version.json 과 index.html 의 ?v= 도 같이 바꿈
+  const APP_VERSION = '2026.12.27.2'; // 올릴 때마다 version.json 과 index.html 의 ?v= 도 같이 바꿈
   const $ = (s, el = document) => el.querySelector(s);
   const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const uid = () => Math.random().toString(36).slice(2, 9) + Date.now().toString(36).slice(-4);
@@ -712,13 +712,41 @@
   const moneyCount = m => money.entries.filter(e=>e.date.slice(0,7)===m).length;
   const moneyInput = (key,label,value) => `<label class="field"><span>${label}</span><input name="${key}" type="number" min="0" max="1000000000000" step="1" inputmode="numeric" placeholder="미입력" value="${moneyNumber(value)?value:''}"></label>`;
   const moneyMonthLabel = m => `${m.slice(0,4)}년 ${Number(m.slice(5))}월`;
+  const EXPENSE_TYPES=new Set(['fixed','living','interest']);
+  function moneyWeeks(m){
+    const first=m+'-01', next=ymd(new Date(Number(m.slice(0,4)),Number(m.slice(5,7)),1)), last=addDays(next,-1);
+    const out=[];
+    for(let start=weekStart(first);start<=last;start=addDays(start,7)){
+      const end=addDays(start,6);
+      const entries=money.entries.filter(e=>e.date>=start&&e.date<=end&&EXPENSE_TYPES.has(e.type));
+      out.push({start,end,amount:entries.reduce((n,e)=>n+e.amount,0),count:entries.length});
+    }
+    return out;
+  }
+  const moneyShortDate=d=>Number(d.slice(5,7))+'/'+Number(d.slice(8));
+  function moneyWeekCard(m){
+    const weeks=moneyWeeks(m);
+    return `<section class="card money-weekly"><div class="card-head"><h2>주별 지출</h2><span class="muted small">월~일</span></div>
+      <p class="hint">고정비·생활비·이자 · 월 경계 포함</p>
+      ${weeks.map(w=>`<div class="money-week-row ${w.start<=today()&&today()<=w.end?'current':''}" data-week-start="${w.start}"><span>${esc(moneyShortDate(w.start))}~${esc(moneyShortDate(w.end))}${w.start<=today()&&today()<=w.end?' · 이번 주':''}</span><b>${won(w.amount)}</b></div>`).join('')}
+      </section>`;
+  }
   function renderMoney() {
     const m=moneyMonth, actual=moneyActual(m), plan=money.plans[m]||{}, bal=money.balances[m]||{};
     const entries=money.entries.filter(e=>e.date.slice(0,7)===m).sort((a,b)=>b.date.localeCompare(a.date)||b.id.localeCompare(a.id));
     const row=e=>`<div class="money-row"><span><small class="muted">${esc(shortDate(e.date))} · ${esc(moneyType(e.type)[1])}</small><b>${e.type==='income'?'+':'−'}${won(e.amount)}</b>${e.note?`<small>${esc(e.note)}</small>`:''}</span><button class="btn sm ghost" data-act="money-edit" data-id="${esc(e.id)}">수정</button><button class="icon-btn" data-act="money-delete" data-id="${esc(e.id)}" aria-label="거래 삭제">✕</button></div>`;
     const editing=money.entries.find(x=>x.id===moneyEditId);
     const share=state.operations.moneySummary;
+    const entryDate=editing?.date||today(), entryType=editing?.type||'living';
     return `<div class="stack">
+      <form class="card" data-form="money-entry" id="money-entry">
+      <div class="card-head"><h2>${editing?'돈 기록 수정':'＋ 지출 기록'}</h2>${editing?'<button class="btn sm ghost" type="button" data-act="money-edit-cancel">취소</button>':''}</div>
+      <p class="muted small" data-money-entry-context>${entryDate===today()?'오늘':esc(shortDate(entryDate))} · ${esc(moneyType(entryType)[1])}</p>
+      <div class="money-quick-row">${moneyInput('amount','금액 (원)',editing?.amount)}<button type="submit" class="btn primary">${editing?'수정 저장':'저장'}</button></div>
+      <details class="money-entry-extra" ${editing?'open':''}><summary>날짜·종류·메모 (선택)</summary>
+      <div class="grid2"><label class="field"><span>날짜</span><input type="date" name="date" required value="${esc(entryDate)}"></label><label class="field"><span>종류</span><select name="type">${MONEY_TYPES.map(([k,l])=>`<option value="${k}" ${entryType===k?'selected':''}>${l}</option>`).join('')}</select></label></div>
+      <label class="field"><span>메모 · 선택</span><input name="note" maxlength="120" value="${esc(editing?.note||'')}" placeholder="계좌번호·카드번호는 넣지 마세요"></label></details>
+      </form>
       <section class="card money-head"><div class="card-head"><h2>💰 돈 관리</h2><span class="tag">이 기기에 저장</span></div>
       <div class="row between"><button class="btn sm ghost" data-act="money-month" data-n="-1" aria-label="이전 달">‹</button><strong>${moneyMonthLabel(m)}</strong><button class="btn sm ghost" data-act="money-month" data-n="1" aria-label="다음 달">›</button></div>
       ${moneyWarning?`<p class="hint">${esc(moneyWarning)}</p>`:''}
@@ -728,11 +756,7 @@
       <div class="money-row"><span>빚 원금 상환</span><b>${won(actual.principal)}</b></div><div class="money-row"><span>이자</span><b>${won(actual.interest)}</b></div><div class="money-row"><span>저축</span><b>${won(actual.saving)}</b></div><div class="money-row"><span>투자 납입</span><b>${won(actual.invest)}</b></div>
       ${moneyNumber(bal.debt)?`<p class="money-balance">직접 기록한 남은 빚 <b>${won(bal.debt)}</b></p>`:''}
       </section>
-      <form class="card" data-form="money-entry" id="money-entry">
-      <div class="card-head"><h2>${editing?'돈 기록 수정':'＋ 돈 기록'}</h2>${editing?'<button class="btn sm ghost" type="button" data-act="money-edit-cancel">취소</button>':''}</div>
-      <div class="grid2"><label class="field"><span>날짜</span><input type="date" name="date" required value="${editing?esc(editing.date):m===monthKey()?today():m+'-01'}"></label><label class="field"><span>종류</span><select name="type">${MONEY_TYPES.map(([k,l])=>`<option value="${k}" ${(editing?.type||'living')===k?'selected':''}>${l}</option>`).join('')}</select></label></div>
-      ${moneyInput('amount','금액 (원)',editing?.amount)}<label class="field"><span>메모 · 선택</span><input name="note" maxlength="120" value="${esc(editing?.note||'')}" placeholder="계좌번호·카드번호는 넣지 마세요"></label>
-      <button class="btn block primary">${editing?'수정 저장':'기록 추가'}</button></form>
+      ${moneyWeekCard(m)}
       <details class="card ops-details money-plan" ${moneyPlanOpen?'open':''} data-keep="money-plan"><summary>이번 달 돈 계획 · 빚·저축·투자</summary>
       <p class="hint">직접 정한 목표만 넣어요. 자동 투자나 대출 상환은 하지 않아요.</p>
       <form data-form="money-plan"><div class="grid2">${PLAN_FIELDS.map(([k,l])=>moneyInput(k,l,plan[k])).join('')}</div>
@@ -2414,6 +2438,10 @@
 
   document.addEventListener('change', (e) => {
     const el = e.target;
+    if((el.name==='date'||el.name==='type')&&el.closest('form[data-form=money-entry]')){
+      const f=el.closest('form'),d=f.elements.date.value,type=moneyType(f.elements.type.value);
+      if(validDate(d)&&type)f.querySelector('[data-money-entry-context]').textContent=(d===today()?'오늘':shortDate(d))+' · '+type[1];
+    }
     if(el.name==='date'&&el.closest('form[data-form=journey]')&&validJourneyDate(el.value)){
       const label=el.closest('form').querySelector('[data-journey-date]');
       if(label)label.textContent=shortDate(el.value)+(el.value===today()?' · 오늘':'');

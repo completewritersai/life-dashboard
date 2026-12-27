@@ -32,10 +32,11 @@ with sync_playwright() as p:
  expect(page.get_by_role('heading',name='돈 관리')).to_be_visible()
  for typ,amount in [('income',1000000),('fixed',200000),('living',100000),('interest',20000),('principal',150000),('saving',50000),('invest',70000)]:
   form=page.locator('form[data-form=money-entry]')
+  form.get_by_text('날짜·종류·메모 (선택)',exact=True).click()
   form.locator('select[name=type]').select_option(typ)
   form.locator('input[name=amount]').fill(str(amount))
   form.locator('input[name=note]').fill('로컬 전용 거래 메모' if typ=='income' else '')
-  form.get_by_role('button',name='기록 추가').click()
+  form.get_by_role('button',name='저장').click()
  expect(page.locator('.money-net')).to_contain_text('410,000원')
  expect(page.locator('.money-head')).to_contain_text('150,000원')
  page.get_by_text('이번 달 돈 계획 · 빚·저축·투자',exact=True).click()
