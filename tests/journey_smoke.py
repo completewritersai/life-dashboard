@@ -106,6 +106,8 @@ with sync_playwright() as p:
 
  page.locator('[data-tab=more]').click()
  page.locator('[data-to=review]').click()
+ # On Mondays the app intentionally opens the previous week for review.
+ if page.get_by_role('button',name='다음 주').is_enabled(): page.get_by_role('button',name='다음 주').click()
  expect(page.get_by_role('heading',name='이번 주 나만의 순간')).to_be_visible()
  expect(page.locator('.journey-card')).to_contain_text('산책')
  assert not errors,errors

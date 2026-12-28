@@ -753,3 +753,9 @@ input[type=date]::-webkit-date-and-time-value, input[type=time]::-webkit-date-an
 .task-compact .task-category { display: table; }
 .task-compact .icon-btn { flex: none; }
 .task-compact .task-text { min-height: 26px; }
+
+/* Quick money types stay on the context line, no extra required fields. */
+.money-entry-type-row { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:6px; }
+.money-quick-types { display:flex; gap:5px; }
+.money-quick-types .chip { font-size:12px; min-height:32px; padding:5px 10px; }
+.money-quick-types .chip.on { background:var(--ink); color:var(--bg); border-color:var(--ink); }

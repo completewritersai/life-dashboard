@@ -1,0 +1,63 @@
+from playwright.sync_api import sync_playwright, expect
+import datetime, os
+with sync_playwright() as p:
+    b=p.chromium.launch(executable_path=os.environ.get('CHROMIUM_PATH') or None,args=['--no-sandbox'])
+    page=b.new_page(viewport={'width':390,'height':844},device_scale_factor=1,is_mobile=True,has_touch=True,timezone_id='Asia/Seoul',accept_downloads=True)
+    errors=[]
+    page.on('pageerror',lambda e:errors.append(str(e)))
+    page.clock.install(time=datetime.datetime(2026,12,28,13,45,tzinfo=datetime.timezone(datetime.timedelta(hours=9))))
+    page.goto(os.environ.get('TEST_BASE_URL','http://127.0.0.1:8765/')+'#money')
+    f=page.locator('form[data-form=money-entry]')
+    def store():
+        return page.evaluate("JSON.parse(localStorage.getItem('life-dashboard-money-v1'))")
+    f.locator('[name=amount]').fill('5000')
+    f.get_by_role('button',name='저장',exact=True).click()
+    f.locator('[name=amount]').fill('3000')
+    f.get_by_role('button',name='기타',exact=True).click()
+    expect(f.locator('[data-money-entry-context]')).to_have_text('오늘 · 기타')
+    expect(f.get_by_role('button',name='기타',exact=True)).to_have_attribute('aria-pressed','true')
+    expect(f.locator('[name=amount]')).to_have_value('3000')
+    expect(f.locator('[name=type]')).not_to_be_visible()
+    f.get_by_role('button',name='저장',exact=True).click()
+    assert sorted((x['type'],x['amount']) for x in store()['entries'])==[('living',5000),('other',3000)]
+    week=page.locator('[data-week-start="2026-12-28"]')
+    expect(week).to_contain_text('8,000원')
+    expect(page.locator('.money-head')).to_contain_text('기타 지출')
+    expect(page.locator('.money-net')).to_contain_text('-8,000원')
+    expect(f.get_by_role('button',name='생활비',exact=True)).to_have_attribute('aria-pressed','true')
+    f.screenshot(path='/tmp/life-other-quick.png')
+    f.get_by_text('날짜·종류·메모 (선택)',exact=True).click()
+    f.locator('[name=type]').select_option('other')
+    expect(f.get_by_role('button',name='기타',exact=True)).to_have_attribute('aria-pressed','true')
+    f.locator('[name=type]').select_option('fixed')
+    expect(f.get_by_role('button',name='기타',exact=True)).to_have_attribute('aria-pressed','false')
+    expect(f.get_by_role('button',name='생활비',exact=True)).to_have_attribute('aria-pressed','false')
+    f.locator('[name=type]').select_option('other')
+    f.locator('[name=amount]').fill('2000')
+    f.get_by_role('button',name='저장',exact=True).click()
+    expect(week).to_contain_text('10,000원')
+    page.get_by_text('이번 달 돈 계획 · 빚·저축·투자',exact=True).click()
+    plan=page.locator('form[data-form=money-plan]')
+    plan.locator('[name=other]').fill('10000')
+    plan.get_by_role('button',name='월 계획 저장').click()
+    assert store()['plans']['2026-12']['other']==10000
+    page.reload()
+    expect(week).to_contain_text('10,000원')
+    page.get_by_text('거래 기록 3개',exact=True).click()
+    row=page.locator('.money-row').filter(has_text='기타').filter(has_text='3,000원')
+    row.get_by_role('button',name='수정',exact=True).click()
+    expect(f.locator('[name=type]')).to_have_value('other')
+    expect(f.get_by_role('button',name='기타',exact=True)).to_have_attribute('aria-pressed','true')
+    f.locator('[name=amount]').fill('4000')
+    f.get_by_role('button',name='수정 저장').click()
+    expect(week).to_contain_text('11,000원')
+    assert len(store()['entries'])==3
+    with page.expect_download() as dl:
+        page.get_by_role('button',name='돈 기록 백업').click()
+    page.locator('[data-money-import]').set_input_files(dl.value.path())
+    page.get_by_role('button',name='확인',exact=True).click()
+    expect(week).to_contain_text('11,000원')
+    assert store()['plans']['2026-12']['other']==10000
+    assert not errors,errors
+    print('PASS: one-click other category; quick and detailed controls match; weekly/monthly totals, plan, edit, reload and backup import; prior living entries preserved.')
+    b.close()
