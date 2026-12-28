@@ -734,3 +734,22 @@ input[type=date]::-webkit-date-and-time-value, input[type=time]::-webkit-date-an
 .money-plan form > .btn.block, #money-entry > .btn.block { margin-top: 16px; }
 #money-entry .grid2 .field { margin-top: 0; min-width: 0; }
 #money-entry .grid2 input, #money-entry .grid2 select { min-width: 0; }
+
+/* One amount, one save. More details are optional. */
+.money-quick-row { display:flex; align-items:flex-end; gap:10px; margin-top:8px; }
+.money-quick-row .field { flex:1; min-width:0; margin:0; }
+.money-quick-row .btn { flex:none; min-height:46px; }
+.money-entry-extra { margin-top:12px; }
+.money-entry-extra summary { color:var(--muted); font-size:.85rem; cursor:pointer; min-height:28px; }
+.money-entry-extra[open] .grid2 { margin-top:8px; }
+.money-weekly .hint { margin-bottom:8px; }
+.money-week-row { display:flex; gap:10px; align-items:center; justify-content:space-between; padding:9px 0; border-bottom:1px solid var(--line); font-size:.9rem; }
+.money-week-row:last-child { border-bottom:0; }
+.money-week-row.current { background:var(--soft); border-radius:8px; padding:9px 8px; }
+.money-week-row b { text-align:right; flex:none; }
+
+/* Calendar day tasks: keep only completion, task, category, and deletion. */
+.task .task-category { margin: 4px 0 0; white-space: normal; overflow-wrap: anywhere; font-weight: 600; text-decoration: none; }
+.task-compact .task-category { display: table; }
+.task-compact .icon-btn { flex: none; }
+.task-compact .task-text { min-height: 26px; }
