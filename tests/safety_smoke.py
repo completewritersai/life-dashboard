@@ -165,6 +165,8 @@ with sync_playwright() as p:
  assert not errors,errors;page.close()
  # Removing the next-week target in a saved review clears the obsolete pending item.
  page,errors=seed();page.goto(BASE+'#review')
+ # On Mondays the app intentionally opens the previous week for review.
+ if page.get_by_role('button',name='다음 주').is_enabled(): page.get_by_role('button',name='다음 주').click()
  page.locator('input[name=next0]').fill('임시 다음 주 목표')
  page.locator('form[data-form=review] button.primary').click()
  assert local(page)['vision']['week'].get('pending')

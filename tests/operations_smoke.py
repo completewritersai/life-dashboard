@@ -66,6 +66,8 @@ with sync_playwright() as p:
  if os.environ.get('TEST_SCREENSHOT'): page.screenshot(path=os.environ['TEST_SCREENSHOT'],full_page=True)
  page.locator('.tabs button[data-tab=more]').click()
  page.locator('[data-to=review]').click()
+ # On Mondays the app intentionally opens the previous week for review.
+ if page.get_by_role('button',name='다음 주').is_enabled(): page.get_by_role('button',name='다음 주').click()
  expect(page.get_by_role('heading',name='이번 주 운영 기록')).to_be_visible()
  expect(page.locator('.ops-card')).to_contain_text('기존 중요 업무')
  expect(page.locator('.ops-card')).to_contain_text('운동')
