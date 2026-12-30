@@ -777,3 +777,12 @@ input[type=date]::-webkit-date-and-time-value, input[type=time]::-webkit-date-an
 .ops-delivery .hint { flex:1 1 160px; margin:0; font-size:.76rem; }
 .ops-delivery button[hidden] { display:none !important; }
 .ops-work-stop { color:var(--muted); margin-top:5px; }
+
+/* One-tap weekly life reflection, deliberately without scores or streaks. */
+.life-review { border-bottom:1px solid var(--line); padding:8px 0 14px; margin-bottom:14px; }
+.life-review h3 { color:var(--ink); margin-bottom:4px; }
+.life-question { margin:12px 0; }
+.life-question p { font-size:.88rem; line-height:1.5; margin:0 0 5px; }
+.life-answer-grid { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:6px; }
+.life-answer { min-width:0; min-height:40px; padding:5px 3px; font-size:.78rem; }
+.life-answer[aria-pressed="true"] { background:var(--good-soft); border-color:var(--good); font-weight:700; color:var(--ink); }

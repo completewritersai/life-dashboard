@@ -3,7 +3,7 @@
 
   /* ---------- 기본 도구 ---------- */
   const KEY = 'life-dashboard-v1';
-  const APP_VERSION = '2026.12.30.2'; // 올릴 때마다 version.json 과 index.html 의 ?v= 도 같이 바꿈
+  const APP_VERSION = '2026.12.30.3'; // 올릴 때마다 version.json 과 index.html 의 ?v= 도 같이 바꿈
   const $ = (s, el = document) => el.querySelector(s);
   const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const uid = () => Math.random().toString(36).slice(2, 9) + Date.now().toString(36).slice(-4);
@@ -13,6 +13,12 @@
   const parseYmd = (s) => { const [y, m, d] = s.split('-').map(Number); return new Date(y, m - 1, d); };
   const addDays = (s, n) => { const d = parseYmd(s); d.setDate(d.getDate() + n); return ymd(d); };
   const weekStart = (s = today()) => { const d = parseYmd(s); d.setDate(d.getDate() - ((d.getDay() + 6) % 7)); return ymd(d); };
+  const LIFE_QUESTIONS = [
+    ['energy','지난주보다 덜 지치고 있는가?'],
+    ['results','내 삶과 일에 남는 결과물이 생겼는가?'],
+    ['choice','내가 좋아하는 시간과 선택권이 늘었는가?']
+  ];
+  const LIFE_ANSWERS = [['yes','그렇다'],['unsure','애매하다'],['no','아니다']];
   const monthKey = (s = today()) => s.slice(0, 7);
   const quarterKey = (s = today()) => `${s.slice(0, 4)}-Q${Math.floor((Number(s.slice(5, 7)) - 1) / 3) + 1}`;
   const num = (v) => { const n = Number(String(v ?? '').replace(/[^\d.-]/g, '')); return Number.isFinite(n) ? n : 0; };
@@ -84,7 +90,7 @@
     structure: DEFAULT_STRUCTURE(),               // 올해의 큰 구조
     parked: [],                                   // 보류함 [{id, text, note, created}]
     reviews: [],
-    operations: { focus: {}, focusExtra: {}, recovery: {}, decisions: [], moneySummary: null, journey: [] },
+    operations: { focus: {}, focusExtra: {}, recovery: {}, decisions: [], moneySummary: null, journey: [], lifeReview: {} },
   });
 
   function merge(base, data) {
@@ -121,7 +127,8 @@
       recovery: op.recovery && typeof op.recovery === 'object' && !Array.isArray(op.recovery) ? op.recovery : {},
       decisions: Array.isArray(op.decisions) ? op.decisions.filter(d => d && typeof d.id === 'string') : [],
       moneySummary: op.moneySummary && typeof op.moneySummary === 'object' && !Array.isArray(op.moneySummary) ? op.moneySummary : null,
-      journey: Array.isArray(op.journey) ? op.journey : []
+      journey: Array.isArray(op.journey) ? op.journey : [],
+      lifeReview: plainRecord(op.lifeReview) ? op.lifeReview : {}
     };
     if (!out.vision.climbInit) {
       Object.values(out.vision.peaks).forEach((list) => { const first = (list || []).find((pk) => !pk.done); if (first) first.climbing = true; });
@@ -158,6 +165,7 @@
     if(d.tasks.some(x=>['day','due','doneDate'].some(k=>x[k]!=null&&x[k]!==''&&(typeof x[k]!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(x[k])))))return false;
     if(d.events?.some(e=>e.end&&(typeof e.end!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(e.end))||e.time&&(typeof e.time!=='string'||!/^([01]\d|2[0-3]):[0-5]\d$/.test(e.time))))return false;
     if(d.operations?.journey!==undefined && (!Array.isArray(d.operations.journey)||!d.operations.journey.every(validJourneyRecord)||new Set(d.operations.journey.map(r=>r.id)).size!==d.operations.journey.length))return false;
+    if(d.operations?.lifeReview!==undefined&&(!plainRecord(d.operations.lifeReview)||Object.entries(d.operations.lifeReview).some(([week,answers])=>!validJourneyDate(week)||weekStart(week)!==week||!plainRecord(answers)||Object.entries(answers).some(([key,value])=>!LIFE_QUESTIONS.some(q=>q[0]===key)||!LIFE_ANSWERS.some(a=>a[0]===value)))))return false;
     if(d.ruleLog!==undefined&&(!plainRecord(d.ruleLog)||Object.values(d.ruleLog).some(x=>!Array.isArray(x))))return false;
     return true;
   }
@@ -1847,6 +1855,29 @@
     </div>`).join('')}`;
   }
 
+  function lifeReviewCard(ws) {
+    const answers=state.operations.lifeReview[ws]||{};
+    return `<section class="life-review" id="life-review">
+      <h3>🌿 삶의 점검</h3>
+      <p class="hint">한 번씩 누르면 저장돼요. 답하지 않아도 괜찮아요.</p>
+      ${LIFE_QUESTIONS.map(([id,label])=>`<div class="life-question" role="group" aria-label="${esc(label)}">
+        <p>${esc(label)}</p>
+        <div class="life-answer-grid">${LIFE_ANSWERS.map(([value,name])=>`<button type="button" class="btn sm life-answer" data-act="life-review-answer" data-id="${id}" data-answer="${value}" data-week="${ws}" aria-pressed="${answers[id]===value}">${name}</button>`).join('')}</div>
+      </div>`).join('')}
+      <p class="hint">점수나 목표 달성률에는 넣지 않아요. 같은 답을 다시 누르면 지워져요.</p>
+    </section>`;
+  }
+  function chooseLifeReview(week,id,value){
+    if(localLoadError||week!==reviewWeek||!validJourneyDate(week)||weekStart(week)!==week||week>weekStart()||!LIFE_QUESTIONS.some(q=>q[0]===id)||!LIFE_ANSWERS.some(a=>a[0]===value))return;
+    const previous=state.operations.lifeReview;
+    const next={...(previous[week]||{})};
+    if(next[id]===value)delete next[id];else next[id]=value;
+    state.operations.lifeReview={...previous};
+    if(Object.keys(next).length)state.operations.lifeReview[week]=next;else delete state.operations.lifeReview[week];
+    if(!save()){state.operations.lifeReview=previous;return;}
+    // Do not re-render unsaved free-text fields elsewhere on the weekly review.
+    document.querySelectorAll('#life-review [data-act=life-review-answer]').forEach(btn=>btn.setAttribute('aria-pressed',String(next[btn.dataset.id]===btn.dataset.answer)));
+  }
   function renderReview() {
     const cur = weekStart();
     // 월요일에 여는 경우엔 지난주를 리뷰하는 게 자연스러움
@@ -1865,6 +1896,7 @@
             <button class="btn sm ghost" data-act="week-shift" data-n="7" aria-label="다음 주" ${ws >= cur ? 'disabled' : ''}>→</button>
           </span>
         </div>
+        ${lifeReviewCard(ws)}
         <div class="grid2">
           <div class="stat"><b>${st.expRun}개</b><span>🧪 이번 주 실험</span></div>
           ${statBtn('exps', `${st.expDone}개`, '🔄 끝낸 실험', st.expDone)}
@@ -2588,6 +2620,7 @@
         break;
       }
       case 'del-goal': if (!await ask('이 목표를 지울까요?')) return; state.vision.goals = state.vision.goals.filter((g) => g.id !== id); break;
+      case 'life-review-answer': chooseLifeReview(el.dataset.week,id,el.dataset.answer); return;
       case 'week-shift': statOpen = null; reviewWeek = addDays(reviewWeek, num(el.dataset.n)); render(); return;
       case 'export': return exportData();
       case 'reset':
