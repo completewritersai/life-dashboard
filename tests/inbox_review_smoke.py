@@ -76,6 +76,7 @@ with sync_playwright() as p:
     expect(card).to_contain_text('수수료 확인 후 다시 알려줘')
     result('review-3')
     card.get_by_role('button',name='보류',exact=True).click()
+    page.get_by_text('검토 보류 1개',exact=True).click()
     expect(card).to_contain_text('검토 보류')
     card.get_by_role('button',name='결과 승인').click()
     expect(card).to_contain_text('결과 승인 · 다음 단계 확인 대기')
