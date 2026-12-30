@@ -3,7 +3,7 @@
 
   /* ---------- 기본 도구 ---------- */
   const KEY = 'life-dashboard-v1';
-  const APP_VERSION = '2026.12.28.1'; // 올릴 때마다 version.json 과 index.html 의 ?v= 도 같이 바꿈
+  const APP_VERSION = '2026.12.30.1'; // 올릴 때마다 version.json 과 index.html 의 ?v= 도 같이 바꿈
   const $ = (s, el = document) => el.querySelector(s);
   const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const uid = () => Math.random().toString(36).slice(2, 9) + Date.now().toString(36).slice(-4);
@@ -381,6 +381,23 @@
   const cleanText = (value, max) => typeof value === 'string' ? value.trim().slice(0,max) : '';
   let inbox = { items: [], updated: '', loading: false, status: '아직 확인하지 않았어요.', repo: '' };
   let inboxRequest = 0;
+  // Work is published separately by the assistant; user decisions never update the inbox file.
+  const WORK_STATES = ['in_progress','review_ready','completed'];
+  const WORK_RECOMMEND = {proceed:'진행',hold:'보류',stop:'중단'};
+  const REVIEW_LABELS = {approved:'결과 승인 · 다음 단계 확인 대기',revision_requested:'수정 요청 · 비서 확인 대기',deferred:'검토 보류'};
+  function normalizeWork(raw) {
+    if(!plainRecord(raw)||!WORK_STATES.includes(raw.status))return null;
+    const revision=cleanText(raw.revision,100);
+    if(!/^[A-Za-z0-9][A-Za-z0-9_-]{0,99}$/.test(revision))return null;
+    const summary=cleanText(raw.summary,800), recommendation=Object.prototype.hasOwnProperty.call(WORK_RECOMMEND,raw.recommendation)?raw.recommendation:'';
+    const recommendationReason=cleanText(raw.recommendationReason,500);
+    // A reviewable result needs a real summary and reason, not only a claimed state.
+    if(raw.status==='review_ready'&&(!summary||!recommendation||!recommendationReason))return null;
+    if(raw.status==='completed'&&!summary)return null;
+    return {status:raw.status,revision,summary,evidence:cleanText(raw.evidence,1200),
+      uncertainties:cleanText(raw.uncertainties,800),recommendation,recommendationReason,
+      resultUrl:safeLink(raw.resultUrl),sourceUrl:safeLink(raw.sourceUrl),updated:cleanText(raw.updated,80)};
+  }
   function normalizeInbox(doc) {
     if (!doc || doc.schema !== 1 || !Array.isArray(doc.items)) throw Error('지원하지 않는 제안함 형식이에요.');
     const seen = new Set();
@@ -392,7 +409,7 @@
       items.push({id,title,system:system[0],owner:raw.owner === 'assistant' ? 'assistant':'user',
         reason:cleanText(raw.reason,1000), success:cleanText(raw.success,500),
         sourceUrl:safeLink(raw.sourceUrl), due:validDate(raw.due)?raw.due:'',
-        expires:validDate(raw.expires)?raw.expires:''});
+        expires:validDate(raw.expires)?raw.expires:'',work:normalizeWork(raw.work)});
     }
     return {items,updated:cleanText(doc.updated,80)};
   }
@@ -446,6 +463,36 @@
     state.operations.decisions = state.operations.decisions.filter(x=>x.id!==id).concat(decision);
     save(); render();
     toast(status==='accepted' ? (p.owner==='user'?'할 일에 추가했어요. 오늘 집중할 일은 직접 골라 주세요.':'비서에게 맡길 일로 표시했어요. 실제 실행은 별도로 확인해요.') : status==='deferred'?'보류했어요. 언제든 다시 볼 수 있어요.':'거절한 제안으로 기록했어요.');
+  }
+  const workReview = (d,revision) => Array.isArray(d?.reviews) ? d.reviews.find(x=>x?.revision===revision&&Object.prototype.hasOwnProperty.call(REVIEW_LABELS,x.status)) : null;
+  function currentReview(id,revision) {
+    if(localLoadError||inbox.loading||inbox.status!=='확인 완료'||inbox.repo!==sync.repo||!syncReady())return null;
+    const d=inboxDecision(id), p=inbox.items.find(x=>x.id===id), work=p?.work;
+    if(d?.status!=='accepted'||work?.status!=='review_ready'||work.revision!==revision)return null;
+    const previous=workReview(d,revision);
+    if(previous&&previous.status!=='deferred')return null;
+    return {d,p,work,previous};
+  }
+  function decideWorkReview(id,revision,status,note='') {
+    if(!Object.prototype.hasOwnProperty.call(REVIEW_LABELS,status))return false;
+    const current=currentReview(id,revision);
+    if(!current){toast('새로고침 후 최신 결과를 확인해 주세요.');return false;}
+    if(current.previous?.status===status){toast('이미 보류한 결과예요.');return false;}
+    const {d}=current, previous=d.reviews;
+    const record={revision,status,date:today(),updated:new Date().toISOString(),note:cleanText(note,500)};
+    d.reviews=(Array.isArray(previous)?previous:[]).filter(x=>x?.revision!==revision).concat(record);
+    if(!save()){if(previous===undefined)delete d.reviews;else d.reviews=previous;return false;}
+    closeDlg();render();
+    toast(status==='approved'?'결과를 승인했어요. 외부 실행은 별도 확인해요.':status==='revision_requested'?'수정 요청을 기록했어요.':'검토를 보류했어요.');
+    return true;
+  }
+  function openWorkRevision(id,revision) {
+    if(!currentReview(id,revision)){toast('새로고침 후 최신 결과를 확인해 주세요.');return;}
+    const dlg=$('#dlg');
+    dlg.innerHTML=`<form class="dlg" data-form="inbox-revision" data-id="${esc(id)}" data-revision="${esc(revision)}">
+      <h2>수정 요청</h2><label class="field"><span>바꾸고 싶은 점 (선택)</span><textarea name="note" maxlength="500" placeholder="한 줄이면 충분해요."></textarea></label>
+      <div class="row end"><button type="button" class="btn ghost" data-close>취소</button><button type="submit" class="btn primary">요청</button></div></form>`;
+    openDlg(dlg);
   }
     // 앱을 닫거나 다른 앱으로 넘어갈 때 기다리던 게 있으면 바로 올림
   document.addEventListener('visibilitychange', () => {
@@ -948,22 +995,53 @@
     </form>`;
     openDlg(dlg);
   }
+  function assistantWorkCard(d,p,locked) {
+    const w=p?.work, review=w?workReview(d,w.revision):null;
+    const label=w?.status==='completed'?'완료':w?.status==='in_progress'?'비서 작업 중':w?.status==='review_ready'?(review?REVIEW_LABELS[review.status]:'검토 대기'):'수락 · 비서 확인 대기';
+    const canReview=w?.status==='review_ready'&&(!review||review.status==='deferred');
+    const attrs=`data-id="${esc(d.id)}" data-revision="${esc(w?.revision||'')}" ${locked?'disabled':''}`;
+    const recommendation=w?.recommendation?WORK_RECOMMEND[w.recommendation]:'';
+    const source=safeLink(w?.sourceUrl||p?.sourceUrl||d.sourceUrl);
+    return `<article class="ops-proposal ops-work" data-work-id="${esc(d.id)}">
+      <div class="row between"><span class="tag">${esc(opsSystem(d.system)?.[2]||'비서 업무')}</span><span class="ops-work-status ${w?.status==='review_ready'&&!review?'review-needed':''}">${esc(label)}</span></div>
+      <strong>${esc(d.title)}</strong>
+      ${w?.summary?`<p class="ops-work-summary">${esc(w.summary)}</p>`:''}
+      ${recommendation?`<p class="ops-work-recommend"><b>비서 추천: ${esc(recommendation)}</b> · ${esc(w.recommendationReason)}</p>`:''}
+      ${w?.resultUrl?`<p><a href="${esc(w.resultUrl)}" target="_blank" rel="noopener noreferrer">결과물 열기 ↗</a></p>`:''}
+      ${w&&(w.evidence||w.uncertainties||source||w.status==='review_ready')?`<details class="ops-work-detail"><summary>근거·남은 불확실성</summary>
+        <p><b>확인한 근거</b><br>${esc(w.evidence||'아직 기록된 근거가 없어요.')}</p>
+        <p><b>남은 불확실성</b><br>${esc(w.uncertainties||'별도 확인 사항이 기록되지 않았어요.')}</p>
+        ${source?`<a href="${esc(source)}" target="_blank" rel="noopener noreferrer">근거 자료 열기 ↗</a>`:''}</details>`:''}
+      ${review?.note&&review.status==='revision_requested'?`<p class="hint">수정 요청: ${esc(review.note)}</p>`:''}
+      ${canReview?`<div class="ops-actions ops-review-actions">
+        <button class="btn sm primary" data-act="work-approve" ${attrs}>결과 승인</button>
+        <button class="btn sm" data-act="work-revise" ${attrs}>수정 요청</button>
+        ${review?.status==='deferred'?'':`<button class="btn sm ghost" data-act="work-defer" ${attrs}>보류</button>`}
+      </div><p class="hint">결과 검토만 기록해요. 공개·결제·신청 등 외부 실행은 별도로 확인해요.</p>`:''}
+    </article>`;
+  }
   function assistantInboxCard() {
     const t=today();
     const proposals = inbox.repo === sync.repo && syncReady() ? inbox.items : [];
     let pending=proposals.filter(x=>!(x.expires&&x.expires<t)&&!inboxDecision(x.id));
     let deferred=proposals.filter(x=>!(x.expires&&x.expires<t)&&inboxDecision(x.id)?.status==='deferred');
-    const delegated=state.operations.decisions.filter(x=>x.status==='accepted'&&x.owner==='assistant');
-    const locked=inbox.loading||inbox.status!=='확인 완료';
+    const accepted=state.operations.decisions.filter(x=>x.status==='accepted').map(d=>({d,p:proposals.find(p=>p.id===d.id)})).filter(({d,p})=>d.owner==='assistant'||p?.work).reverse();
+    const reviewWaiting=accepted.filter(({d,p})=>p?.work?.status==='review_ready'&&!workReview(d,p.work.revision));
+    const inFlight=accepted.filter(({d,p})=>p?.work?.status!=='completed'&&!reviewWaiting.some(x=>x.d.id===d.id));
+    const finished=accepted.filter(({p})=>p?.work?.status==='completed');
+    const locked=localLoadError||inbox.loading||inbox.status!=='확인 완료';
+    const cards=rows=>rows.map(({d,p})=>assistantWorkCard(d,p,locked)).join('');
     const item=p=>`<article class="ops-proposal"><div class="row between"><span class="tag">${esc(opsSystem(p.system)[2])} · ${p.owner==='assistant'?'비서에게 맡기기':'내가 실행'}</span>${p.due?`<span class="muted small">제안 마감 ${esc(shortDate(p.due))}</span>`:''}</div><strong>${esc(p.title)}</strong>${p.reason?`<p>${esc(p.reason)}</p>`:''}${p.success?`<p class="hint">완료 기준: ${esc(p.success)}</p>`:''}${p.sourceUrl?`<a href="${esc(p.sourceUrl)}" target="_blank" rel="noopener noreferrer">근거 자료 열기 ↗</a>`:''}<div class="row ops-actions"><button class="btn sm primary" data-act="inbox-accept" data-id="${esc(p.id)}" ${locked?'disabled':''}>수락</button><button class="btn sm" data-act="inbox-defer" data-id="${esc(p.id)}" ${locked?'disabled':''}>보류</button><button class="btn sm ghost" data-act="inbox-reject" data-id="${esc(p.id)}" ${locked?'disabled':''}>거절</button></div></article>`;
     return `<section class="card ops-card" id="assistant-inbox"><div class="card-head"><h2>🤖 비서 제안함</h2><button class="btn sm ghost" data-act="inbox-refresh" ${inbox.loading?'disabled':''}>${inbox.loading?'확인 중…':'새로고침'}</button></div>
       <p class="hint">${esc(inbox.status)}${inbox.updated?' · '+esc(inbox.updated.slice(0,10)):''}</p>
       ${!syncReady()?'<button class="btn sm" data-act="go-assistant">비서 연결 설정</button>':''}
       ${locked&&proposals.length?'<p class="hint">이전 제안은 확인만 할 수 있어요. 최신 제안을 새로고침해 주세요.</p>':''}
+      ${reviewWaiting.length?`<h3 class="ops-work-heading">검토 대기 ${reviewWaiting.length}개</h3>${cards(reviewWaiting.slice(0,1))}${reviewWaiting.length>1?`<details class="ops-details"><summary>다른 검토 ${reviewWaiting.length-1}개</summary>${cards(reviewWaiting.slice(1))}</details>`:''}`:''}
       ${pending.length?item(pending[0]):'<p class="muted small">새 제안 없음</p>'}${pending.length>1?`<details class="ops-details"><summary>다른 제안 ${pending.length-1}개</summary>${pending.slice(1).map(item).join('')}</details>`:''}
       ${deferred.length?`<details class="ops-details"><summary>보류한 제안 ${deferred.length}개</summary>${deferred.map(item).join('')}</details>`:''}
-      ${delegated.length?`<details class="ops-details"><summary>비서에게 맡긴 요청 ${delegated.length}개</summary>${delegated.slice().reverse().map(d=>`<p class="ops-line">${esc(d.title)} <span class="muted small">요청 수락 · ${esc(d.date)}</span></p>`).join('')}</details>`:''}
-      <p class="hint">수락할 때만 내 할 일에 반영돼요. 원본 기록을 비서가 수정하지 않아요. 비서에게 맡긴 요청은 실행 완료를 보장하지 않아요.</p>
+      ${inFlight.length?`<h3 class="ops-work-heading">비서 업무 ${inFlight.length}개</h3>${cards(inFlight.slice(0,1))}${inFlight.length>1?`<details class="ops-details"><summary>다른 업무 ${inFlight.length-1}개</summary>${cards(inFlight.slice(1))}</details>`:''}`:''}
+      ${finished.length?`<details class="ops-details"><summary>완료한 비서 업무 ${finished.length}개</summary>${cards(finished)}</details>`:''}
+      <p class="hint">내가 실행하는 제안만 할 일에 반영돼요. 비서 업무는 수락 후 결과를 확인하고 결정해요. 결정은 이 기기에 저장되며 연결된 자동 백업으로 전달돼요.</p>
     </section>`;
   }
   function renderToday() {
@@ -2081,6 +2159,9 @@
       case 'inbox-accept': decideInbox(id,'accepted'); return;
       case 'inbox-defer': decideInbox(id,'deferred'); return;
       case 'inbox-reject': decideInbox(id,'rejected'); return;
+      case 'work-approve': decideWorkReview(id,el.dataset.revision,'approved'); return;
+      case 'work-defer': decideWorkReview(id,el.dataset.revision,'deferred'); return;
+      case 'work-revise': openWorkRevision(id,el.dataset.revision); return;
       case 'toggle-task': {
         const x = state.tasks.find((t) => t.id === id);
         if (!x) return;
@@ -2623,6 +2704,7 @@
     e.preventDefault();
     const val = (n) => (f.elements[n]?.value || '').trim();
 
+    if(kind==='inbox-revision'){decideWorkReview(f.dataset.id,f.dataset.revision,'revision_requested',val('note'));return;}
     if(kind==='money-entry'){
       const date=val('date'),type=val('type'),amount=Number(val('amount'));
       if(!validDate(date)||!moneyType(type)||!val('amount')||!moneyNumber(amount)||amount<=0){toast('날짜, 종류와 0보다 큰 금액을 확인해 주세요.');return;}

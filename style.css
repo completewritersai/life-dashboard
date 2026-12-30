@@ -759,3 +759,15 @@ input[type=date]::-webkit-date-and-time-value, input[type=time]::-webkit-date-an
 .money-quick-types { display:flex; gap:5px; }
 .money-quick-types .chip { font-size:12px; min-height:32px; padding:5px 10px; }
 .money-quick-types .chip.on { background:var(--ink); color:var(--bg); border-color:var(--ink); }
+
+/* Accepted assistant work stays inside the existing inbox, with decision first. */
+.ops-work-heading { margin:14px 0 4px; font-size:.92rem; }
+.ops-work .row { flex-wrap:wrap; gap:5px 8px; }
+.ops-work-status { color:var(--muted); font-size:.74rem; font-weight:700; }
+.ops-work-status.review-needed { color:var(--ink); background:var(--good-soft); padding:4px 8px; border-radius:999px; }
+.ops-work-summary,.ops-work-detail p { white-space:pre-wrap; }
+.ops-work-recommend { background:var(--soft); border-radius:8px; padding:9px; line-height:1.5; }
+.ops-work-detail { margin-top:8px; }
+.ops-work-detail summary { cursor:pointer; padding:7px 0; min-height:34px; font-size:.83rem; color:var(--muted); }
+.ops-review-actions { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:6px; }
+.ops-review-actions .btn { min-width:0; white-space:normal; min-height:40px; padding:7px 4px; }
