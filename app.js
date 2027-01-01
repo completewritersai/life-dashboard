@@ -3,7 +3,7 @@
 
   /* ---------- 기본 도구 ---------- */
   const KEY = 'life-dashboard-v1';
-  const APP_VERSION = '2027.01.02.1'; // 올릴 때마다 version.json 과 index.html 의 ?v= 도 같이 바꿈
+  const APP_VERSION = '2027.01.02.2'; // 올릴 때마다 version.json 과 index.html 의 ?v= 도 같이 바꿈
   const $ = (s, el = document) => el.querySelector(s);
   const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const uid = () => Math.random().toString(36).slice(2, 9) + Date.now().toString(36).slice(-4);
@@ -915,7 +915,7 @@
   },true);
   function renderMore() {
     return `<div class="stack"><section class="card"><h2>더보기</h2><p class="hint">필요한 관리 화면만 열어 보세요.</p><div class="more-links">
-      ${[['review','📝','주간 리뷰'],['mood','⭐','기분 기록·통계'],['vision','🧭','비전·목표'],['grow','🌱','성장 실험'],['settings','⚙️','설정·백업']].map(([k,i,l])=>`<button data-act="go" data-to="${k}" class="btn">${i} ${l}</button>`).join('')}
+      ${[['stats','📊','일상 통계'],['review','📝','주간 리뷰'],['mood','⭐','기분 기록·통계'],['vision','🧭','비전·목표'],['grow','🌱','성장 실험'],['settings','⚙️','설정·백업']].map(([k,i,l])=>`<button data-act="go" data-to="${k}" class="btn">${i} ${l}</button>`).join('')}
     </div><button class="btn sm ghost" data-act="open-legacy">기존 오늘 화면의 상세 관리</button></section></div>`;
   }
 
@@ -1002,7 +1002,7 @@
     const recovery = Array.isArray(state.operations.recovery[t]) ? state.operations.recovery[t] : [];
     const week = state.vision.week.items.filter(Boolean);
     return `<section class="card ops-card">
-      <div class="card-head"><h2>🌿 오늘의 운영판</h2><span class="muted small">건강 먼저 · 하나씩 집중</span></div>
+      <div class="card-head"><h2>🌿 오늘의 운영판</h2><button class="btn sm ghost" data-act="stats-open">일상 통계 ›</button></div>
       <div class="ops-health"><h3>회복 시간 먼저 확보</h3><p class="hint">시간을 확보했을 때만 체크해요. 점수나 할당량은 없어요.</p><div class="ops-health-grid">
       ${HEALTH_ITEMS.map(([id,label])=>`<button type="button" class="ops-health-btn ${recovery.includes(id)?'on':''}" aria-pressed="${recovery.includes(id)}" data-act="ops-health" data-id="${id}">${recovery.includes(id)?'✓ ':''}${label}</button>`).join('')}
       </div></div>
@@ -1079,6 +1079,85 @@
 
     </section>
     ${records.length?`<section class="card"><div class="card-head"><h2>기분과 이유</h2></div>${[...records].reverse().map(day=>{const r=state.operations.mood[day];return `<button class="mood-history" data-act="mood-edit" data-d="${day}"><span class="muted small">${shortDate(day)}</span><b>${'★'.repeat(r.score)}${'☆'.repeat(5-r.score)} <span class="muted small">${MOOD_LABELS[r.score-1]}</span></b>${r.note?`<span class="mood-note">${esc(r.note)}</span>`:''}</button>`;}).join('')}</section>`:''}</div>`;
+  }
+  /* ---------- 내 일상의 통계: 이미 기록한 내용만 기기에서 집계 ---------- */
+  let statsPeriod='week', statsAnchor=null;
+  function statsBounds(){
+    const t=today(), a=statsAnchor&&statsAnchor<=t?statsAnchor:t;
+    const start=statsPeriod==='week'?weekStart(a):monthKey(a)+'-01';
+    const d=parseYmd(start);
+    const end=statsPeriod==='week'?addDays(start,6):ymd(new Date(d.getFullYear(),d.getMonth()+1,0));
+    return {start,end,through:end<t?end:t};
+  }
+  function shiftStats(n){
+    const {start}=statsBounds(),d=parseYmd(start);
+    const next=statsPeriod==='week'?addDays(start,n*7):ymd(new Date(d.getFullYear(),d.getMonth()+n,1));
+    if(next>today())return;
+    statsAnchor=next;render();
+  }
+  function statsGroup(items,key){
+    const counts=new Map();
+    for(const item of items){const k=key(item);counts.set(k,(counts.get(k)||0)+1);}
+    return [...counts].sort((a,b)=>b[1]-a[1]||a[0].localeCompare(b[0],'ko'));
+  }
+  const statsDuration=m=>m>=60?`${Math.floor(m/60)}시간${m%60?' '+m%60+'분':''}`:`${m}분`;
+  function statsBarchart(days,moods){
+    if(!moods.length)return '<p class="muted small stats-empty">아직 기분 기록이 없어요.</p>';
+    return `<div class="stats-spark" role="img" aria-label="기록한 날짜별 기분: ${esc(moods.map(([d,r])=>shortDate(d)+' '+r.score+'점').join(', '))}">
+      ${days.map(day=>{const r=state.operations.mood[day];return `<div class="stats-spark-col" title="${esc(shortDate(day)+' '+(r?r.score+'점':'미기록'))}">${r?`<i style="--score:${r.score}"><b>${r.score}</b></i>`:'<i class="blank"></i>'}</div>`;}).join('')}
+    </div><div class="stats-axis"><span>${shortDate(days[0])}</span><span>${shortDate(days[days.length-1])}</span></div>`;
+  }
+  function renderStats(){
+    const {start,end,through}=statsBounds(),t=today(),days=[];
+    for(let d=start;d<=through;d=addDays(d,1))days.push(d);
+    const inPeriod=d=>validJourneyDate(d)&&d>=start&&d<=through;
+    const moods=days.filter(d=>state.operations.mood[d]).map(d=>[d,state.operations.mood[d]]);
+    const avg=moods.length?(moods.reduce((n,[,r])=>n+r.score,0)/moods.length).toFixed(1):'—';
+    const recoveryDays=days.filter(d=>Array.isArray(state.operations.recovery[d])&&HEALTH_ITEMS.some(([k])=>state.operations.recovery[d].includes(k)));
+    const recover=HEALTH_ITEMS.map(([key,label])=>[key,label,recoveryDays.filter(d=>state.operations.recovery[d].includes(key)).length]);
+    const likes=state.operations.journey.filter(r=>inPeriod(r.date));
+    const likeTime=likes.filter(r=>Number.isInteger(r.minutes)&&r.minutes>0);
+    const likeMinutes=likeTime.reduce((n,r)=>n+r.minutes,0);
+    const activities=statsGroup(likes,r=>r.action.trim()).slice(0,3);
+    const finished=state.tasks.filter(x=>x.done&&inPeriod(x.doneDate));
+    const focusDays=days.filter(d=>focusIds(d).some(Boolean));
+    const projects=statsGroup(finished,x=>catOf(x.cat)?.label||'기타');
+    const spending=moneyWarning?[]:money.entries.filter(e=>inPeriod(e.date)&&EXPENSE_TYPES.has(e.type));
+    const total=spending.reduce((n,x)=>n+x.amount,0);
+    const spendRows=MONEY_TYPES.filter(([k])=>EXPENSE_TYPES.has(k)).map(([k,l])=>[k,l,spending.filter(x=>x.type===k).reduce((n,x)=>n+x.amount,0)]);
+    const label=statsPeriod==='week'?`${start.slice(0,4)}년 ${shortDate(start)} ~ ${end.slice(0,4)!==start.slice(0,4)?end.slice(0,4)+'년 ':''}${shortDate(end)}`:`${start.slice(0,4)}년 ${Number(start.slice(5,7))}월`;
+    if(localLoadError)return '<section class="card"><h2>📊 일상 통계</h2><p class="hint">기존 기록을 복구하면 통계를 확인할 수 있어요.</p></section>';
+    return `<div class="stack life-stats" id="life-stats">
+      <section class="card stats-header"><div class="card-head"><h2>📊 일상 통계</h2><button class="btn sm ghost" data-act="go" data-to="today">오늘로</button></div>
+        <p class="muted small">일이 아닌 삶의 흐름을 돌아봐요. 이미 남긴 기록만 보여줘요.</p>
+        <div class="mood-period" role="group" aria-label="일상 통계 기간">${[['week','주간'],['month','월간']].map(([k,l])=>`<button class="btn sm" data-act="stats-period" data-period="${k}" aria-pressed="${statsPeriod===k}">${l}</button>`).join('')}</div>
+        <div class="row between mood-nav"><button class="btn sm ghost" data-act="stats-shift" data-n="-1" aria-label="이전 기간">‹</button><strong>${label}</strong><button class="btn sm ghost" data-act="stats-shift" data-n="1" aria-label="다음 기간" ${end>=t?'disabled':''}>›</button></div>
+        <p class="hint">선택 기간 중 오늘까지 ${days.length}일 · 미기록은 실패나 실제 0으로 보지 않아요.</p>
+      </section>
+      <section class="card stats-card stats-mood"><div class="card-head"><h2>⭐ 마음의 흐름</h2><button class="btn sm ghost" data-act="stats-mood">기분·메모 보기 ›</button></div>
+        <div class="stats-highlight"><strong data-stat="mood-average">${avg}<small> / 5</small></strong><span data-stat="mood-days">${moods.length}일 기록</span></div>
+        ${statsBarchart(days,moods)}
+        ${moods.length?'<p class="hint">기록한 날의 평균 · 빈 칸은 미기록</p>':''}
+      </section>
+      <section class="card stats-card stats-recovery"><div class="card-head"><h2>🌿 건강과 회복</h2><span class="muted small">${recoveryDays.length}일 기록</span></div>
+        ${recover.map(([k,l,n])=>`<div class="stats-health-row"><span>${l}</span><div class="stats-track" aria-hidden="true"><i style="width:${days.length?100*n/days.length:0}%"></i></div><b data-stat="recovery-${k}">${n}일</b></div>`).join('')}
+        <p class="hint">회복 시간을 확보했다고 체크한 날만 표시해요. 실제 수면 시간이나 운동량은 추정하지 않아요.</p>
+      </section>
+      <section class="card stats-card stats-likes"><div class="card-head"><h2>🌱 I Like · 나만의 시간</h2><button class="btn sm ghost" data-act="stats-likes">기록 보기 ›</button></div>
+        <div class="grid2"><div class="stat"><b data-stat="like-count">${likes.length}번</b><span>기록한 순간</span></div><div class="stat"><b data-stat="like-time">${likeTime.length?statsDuration(likeMinutes):'—'}</b><span>시간을 적은 ${likeTime.length}건</span></div></div>
+        ${activities.length?`<div class="stats-list">${activities.map(([action,n])=>`<div><span>${journeyIcon(action)} ${esc(action)}</span><b>${n}번</b></div>`).join('')}</div>`:'<p class="muted small stats-empty">아직 기록한 순간이 없어요. 기록하지 않은 나만의 시간도 소중해요.</p>'}
+      </section>
+      <section class="card stats-card stats-work"><div class="card-head"><h2>🧭 내 일의 흐름</h2><button class="btn sm ghost" data-act="stats-review">주간 리뷰 ›</button></div>
+        <div class="grid2"><div class="stat"><b data-stat="work-done">${finished.length}개</b><span>끝낸 할 일</span></div><div class="stat"><b data-stat="focus-days">${focusDays.length}일</b><span>집중을 선택한 날</span></div></div>
+        ${projects.length?`<div class="stats-list">${projects.map(([project,n])=>`<div><span>${esc(project)}</span><b>${n}개</b></div>`).join('')}</div>`:'<p class="muted small stats-empty">이 기간에 완료로 표시한 할 일이 없어요.</p>'}
+        <p class="hint">일한 시간이나 성과의 가치를 나타내는 지표는 아니에요.</p>
+      </section>
+      <section class="card stats-card stats-money"><div class="card-head"><h2>💰 지출 흐름</h2><button class="btn sm ghost" data-act="stats-money">돈 관리 ›</button></div>
+        ${moneyWarning?'<p class="hint">돈 기록을 읽지 못했어요. 돈 관리에서 복구를 확인해 주세요.</p>':spending.length?`<div class="stats-highlight"><strong data-stat="spend-total">${won(total)}</strong><span>${spending.length}건 기록</span></div><div class="stats-list">${spendRows.map(([k,l,value])=>`<div><span>${l}</span><b data-stat="spend-${k}">${won(value)}</b></div>`).join('')}</div>`:'<p class="muted small stats-empty" data-stat="spend-empty">기록된 지출이 없어요.</p>'}
+        <p class="hint">고정비·생활비·기타·이자만 집계해요. 상환 원금·저축·투자·수입은 제외하고 이 기기 기록만 보여줘요.</p>
+      </section>
+      <p class="hint">통계는 새로운 기록이나 점수표를 만들지 않고 이 기기의 기존 기록에서 계산해요.</p>
+    </div>`;
   }
   /* ---------- 나를 알아가는 여정: 의무나 완료 점수 없이 남기는 실제 경험 ---------- */
   const journeyList = () => state.operations.journey.slice().reverse().sort((a,b)=>b.date.localeCompare(a.date));
@@ -2149,7 +2228,7 @@
   }
 
   /* ---------- 렌더 ---------- */
-  const TABS = { today: renderToday, cal: renderCal, money: renderMoney, more: renderMore, grow: renderGrow, vision: renderVision, review: renderReview, mood: renderMood, settings: renderSettings };
+  const TABS = { today: renderToday, cal: renderCal, money: renderMoney, more: renderMore, grow: renderGrow, vision: renderVision, review: renderReview, mood: renderMood, stats: renderStats, settings: renderSettings };
   let tab = TABS[location.hash.slice(1)] ? location.hash.slice(1) : 'cal';
 
   // 화면을 그리는 도중 입력칸이 사라지며 생기는 blur/change로 다시 그리기가 겹치지 않게 함
@@ -2167,7 +2246,7 @@
     $('#today-label').textContent = `${d.getFullYear()}년 ${d.getMonth() + 1}월 ${d.getDate()}일 ${DAYS[d.getDay()]}요일`;
     const warning=localLoadError?`<section class="card sync-recovery" role="alert"><h2>기존 기록 보호 중</h2><p>이 기기에 저장된 기록을 읽지 못했어요. 원본이 덮어쓰이지 않도록 저장과 동기화를 중단했어요. 먼저 원본을 백업하거나 정상 백업을 복구해 주세요.</p><div class="row"><button class="btn sm" data-act="export">기존 원본 백업</button><button class="btn sm" data-act="go" data-to="settings">복구 설정</button></div></section>`:'';
     $('#app').innerHTML = warning+TABS[tab]();
-    document.querySelectorAll('.tabs button').forEach((b) => b.classList.toggle('on', b.dataset.tab === tab));
+    document.querySelectorAll('.tabs button').forEach((b) => b.classList.toggle('on', b.dataset.tab === tab || (tab==='stats'&&b.dataset.tab==='more')));
     if (focusSel) { const el = $(focusSel); if (el) { for(let p=el.parentElement;p;p=p.parentElement)if(p.tagName==='DETAILS')p.open=true; el.focus(); } }
     document.querySelectorAll('.grow-text, .exp-text').forEach(autoGrow);
     setTimeout(syncTyping, 0);
@@ -2262,7 +2341,7 @@
     if (!el) return;
     const id = el.dataset.id;
     switch (el.dataset.act) {
-      case 'go': return go(el.dataset.to);
+      case 'go': if(el.dataset.to==='stats'){statsPeriod='week';statsAnchor=null;}return go(el.dataset.to);
       case 'go-calendar-today': calSel=today();calMonth=monthKey(calSel);return go('cal');
       case 'open-legacy': legacyOpen=true; go('today'); document.querySelector('[data-keep=legacy]')?.scrollIntoView({block:'start'}); return;
       case 'event-ics': exportEventReminder(findEv(id)); return;
@@ -2303,6 +2382,13 @@
       case 'cal-filter': calFilterOpen = !calFilterOpen; render(); return;
       case 'cal-today': newDue='';calMonth = monthKey(today()); calSel = today(); render(); return;
       case 'cal-day': newDue='';calSel = el.dataset.d; render(); return;
+      case 'stats-open': statsPeriod='week';statsAnchor=null;go('stats');return;
+      case 'stats-period': if(['week','month'].includes(el.dataset.period)){statsPeriod=el.dataset.period;render();}return;
+      case 'stats-shift': if(['-1','1'].includes(el.dataset.n))shiftStats(Number(el.dataset.n));return;
+      case 'stats-mood': moodPeriod=statsPeriod;moodAnchor=statsAnchor;go('mood');return;
+      case 'stats-likes': go('today');$('#journey')?.scrollIntoView({block:'start'});return;
+      case 'stats-money': moneyMonth=monthKey(statsBounds().through);moneyEditId='';go('money');return;
+      case 'stats-review': go('review');reviewWeek=weekStart(statsBounds().through);render();return;
       case 'mood-rate': {
         const day=el.dataset.d,score=Number(el.dataset.score);
         if(setMood(day,score,state.operations.mood[day]?.note||'')){
