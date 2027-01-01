@@ -786,3 +786,28 @@ input[type=date]::-webkit-date-and-time-value, input[type=time]::-webkit-date-an
 .life-answer-grid { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:6px; }
 .life-answer { min-width:0; min-height:40px; padding:5px 3px; font-size:.78rem; }
 .life-answer[aria-pressed="true"] { background:var(--good-soft); border-color:var(--good); font-weight:700; color:var(--ink); }
+
+/* Daily mood is an optional observation, not a performance score. */
+.mood-card { border-left:3px solid var(--gold); }
+.mood-in-calendar { border-top:1px solid var(--line); padding:10px 0 8px; margin-top:10px; }
+.mood-card .card-head,.mood-in-calendar .card-head { margin-bottom:4px; }
+.mood-stars { display:grid; grid-template-columns:repeat(5,minmax(0,1fr)); gap:4px; max-width:340px; margin:6px auto 3px; }
+.mood-star { border:1px solid transparent; border-radius:10px; background:transparent; color:var(--muted); font-size:clamp(25px,8vw,34px); line-height:1; min-height:48px; min-width:0; padding:3px; cursor:pointer; }
+.mood-star.filled { color:var(--gold); }
+.mood-star[aria-pressed=true] { background:var(--gold-soft); border-color:var(--gold); }
+.mood-star:focus-visible,.mood-day:focus-visible,.mood-history:focus-visible { outline:2px solid var(--gold); outline-offset:2px; }
+.mood-caption { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:4px; min-height:32px; }
+.mood-note { white-space:pre-wrap; overflow-wrap:anywhere; font-size:.86rem; color:var(--ink); margin:4px 0; }
+.mood-period { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:6px; margin:8px 0; }
+.mood-period [aria-pressed=true] { background:var(--gold-soft); border-color:var(--gold); color:var(--ink); font-weight:700; }
+.mood-nav { margin:10px 0; gap:4px; }
+.mood-nav strong { text-align:center; font-size:.9rem; }
+.mood-chart { display:grid; grid-template-columns:repeat(7,minmax(0,1fr)); gap:4px; margin:12px 0 4px; }
+.mood-day { display:grid; gap:3px; padding:5px 2px 6px; min-width:0; min-height:56px; color:var(--muted); background:var(--soft); border:1px solid var(--line); border-radius:8px; text-align:center; cursor:pointer; }
+.mood-day span { font-size:.72rem; }
+.mood-day strong { font-size:.9rem; color:var(--muted); }
+.mood-day.has-score strong { color:var(--ink); }
+.mood-day i { height:3px; border-radius:4px; background:var(--gold); width:calc(var(--level) * 20%); }
+.mood-history { display:grid; gap:3px; width:100%; padding:12px 0; text-align:left; border:0; border-bottom:1px solid var(--line); background:transparent; color:var(--ink); cursor:pointer; }
+.mood-history:last-child { border-bottom:0; }
+.mood-history b { color:var(--gold); font-size:.97rem; }

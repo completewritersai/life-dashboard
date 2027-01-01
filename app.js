@@ -3,7 +3,7 @@
 
   /* ---------- 기본 도구 ---------- */
   const KEY = 'life-dashboard-v1';
-  const APP_VERSION = '2026.12.30.3'; // 올릴 때마다 version.json 과 index.html 의 ?v= 도 같이 바꿈
+  const APP_VERSION = '2027.01.02.1'; // 올릴 때마다 version.json 과 index.html 의 ?v= 도 같이 바꿈
   const $ = (s, el = document) => el.querySelector(s);
   const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const uid = () => Math.random().toString(36).slice(2, 9) + Date.now().toString(36).slice(-4);
@@ -90,7 +90,7 @@
     structure: DEFAULT_STRUCTURE(),               // 올해의 큰 구조
     parked: [],                                   // 보류함 [{id, text, note, created}]
     reviews: [],
-    operations: { focus: {}, focusExtra: {}, recovery: {}, decisions: [], moneySummary: null, journey: [], lifeReview: {} },
+    operations: { focus: {}, focusExtra: {}, recovery: {}, decisions: [], moneySummary: null, journey: [], lifeReview: {}, mood: {} },
   });
 
   function merge(base, data) {
@@ -128,7 +128,8 @@
       decisions: Array.isArray(op.decisions) ? op.decisions.filter(d => d && typeof d.id === 'string') : [],
       moneySummary: op.moneySummary && typeof op.moneySummary === 'object' && !Array.isArray(op.moneySummary) ? op.moneySummary : null,
       journey: Array.isArray(op.journey) ? op.journey : [],
-      lifeReview: plainRecord(op.lifeReview) ? op.lifeReview : {}
+      lifeReview: plainRecord(op.lifeReview) ? op.lifeReview : {},
+      mood: plainRecord(op.mood) ? op.mood : {}
     };
     if (!out.vision.climbInit) {
       Object.values(out.vision.peaks).forEach((list) => { const first = (list || []).find((pk) => !pk.done); if (first) first.climbing = true; });
@@ -166,6 +167,7 @@
     if(d.events?.some(e=>e.end&&(typeof e.end!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(e.end))||e.time&&(typeof e.time!=='string'||!/^([01]\d|2[0-3]):[0-5]\d$/.test(e.time))))return false;
     if(d.operations?.journey!==undefined && (!Array.isArray(d.operations.journey)||!d.operations.journey.every(validJourneyRecord)||new Set(d.operations.journey.map(r=>r.id)).size!==d.operations.journey.length))return false;
     if(d.operations?.lifeReview!==undefined&&(!plainRecord(d.operations.lifeReview)||Object.entries(d.operations.lifeReview).some(([week,answers])=>!validJourneyDate(week)||weekStart(week)!==week||!plainRecord(answers)||Object.entries(answers).some(([key,value])=>!LIFE_QUESTIONS.some(q=>q[0]===key)||!LIFE_ANSWERS.some(a=>a[0]===value)))))return false;
+    if(d.operations?.mood!==undefined&&(!plainRecord(d.operations.mood)||Object.entries(d.operations.mood).some(([day,r])=>!validJourneyDate(day)||!plainRecord(r)||!Number.isInteger(r.score)||r.score<1||r.score>5||typeof r.note!=='string'||r.note.length>300)))return false;
     if(d.ruleLog!==undefined&&(!plainRecord(d.ruleLog)||Object.values(d.ruleLog).some(x=>!Array.isArray(x))))return false;
     return true;
   }
@@ -616,7 +618,7 @@
   const isStandalone = () => matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
   const isEmptyState = () => !localLoadError&&!state.tasks.length&&!state.events.length&&!state.experiments.length&&!state.parked.length&&!state.reviews.length
     && !Object.values(state.ruleLog).some(a=>a?.length) && !state.serials.some(x=>x.eps?.length) && !Object.values(state.operations.focus).some(Boolean) && !Object.values(state.operations.focusExtra).some(a=>a?.some(Boolean))
-    && !state.operations.journey.length && !state.vision.goals.length&&!Object.values(state.vision.peaks).some(x=>x?.length)&&!state.vision.y10&&!state.vision.y5&&!state.vision.y3&&!state.vision.y1;
+    && !state.operations.journey.length && !Object.keys(state.operations.mood).length && !state.vision.goals.length&&!Object.values(state.vision.peaks).some(x=>x?.length)&&!state.vision.y10&&!state.vision.y5&&!state.vision.y3&&!state.vision.y1;
   const TRANSFER_TAG = '나의운영실기록:';
 
   /* ---------- 작은 산(이정표) ---------- */
@@ -913,7 +915,7 @@
   },true);
   function renderMore() {
     return `<div class="stack"><section class="card"><h2>더보기</h2><p class="hint">필요한 관리 화면만 열어 보세요.</p><div class="more-links">
-      ${[['review','📝','주간 리뷰'],['vision','🧭','비전·목표'],['grow','🌱','성장 실험'],['settings','⚙️','설정·백업']].map(([k,i,l])=>`<button data-act="go" data-to="${k}" class="btn">${i} ${l}</button>`).join('')}
+      ${[['review','📝','주간 리뷰'],['mood','⭐','기분 기록·통계'],['vision','🧭','비전·목표'],['grow','🌱','성장 실험'],['settings','⚙️','설정·백업']].map(([k,i,l])=>`<button data-act="go" data-to="${k}" class="btn">${i} ${l}</button>`).join('')}
     </div><button class="btn sm ghost" data-act="open-legacy">기존 오늘 화면의 상세 관리</button></section></div>`;
   }
 
@@ -1013,6 +1015,70 @@
       ${events.length>2||due.length>2?'<button class="btn sm ghost" data-act="go" data-to="cal">전체 일정 보기</button>':''}
       <p class="hint">밀린 일 때문에 운동·식사·수면·휴식을 줄이지 않아요.</p>
       </section>`;
+  }
+  /* ---------- 일일 기분 기록: 점수는 기분의 표시, 목표 달성률이 아님 ---------- */
+  const MOOD_LABELS = ['매우 힘들었어','조금 힘들었어','그저 그랬어','좋았어','아주 좋았어'];
+  const moodDateOkay = day => validJourneyDate(day) && day <= today();
+  const moodStars = (score, day, editing=false) => `<div class="mood-stars" role="group" aria-label="기분 별점 1~5">
+    ${MOOD_LABELS.map((label,i)=>`<button type="button" data-act="${editing?'mood-edit-score':'mood-rate'}" data-d="${esc(day)}" data-score="${i+1}" aria-label="${i+1}점 · ${label}" aria-pressed="${score===i+1}" class="mood-star ${score>=i+1?'filled':''}">${score>=i+1?'★':'☆'}</button>`).join('')}
+  </div>`;
+  function moodCard(day=today(), compact=false){
+    if(!moodDateOkay(day))return '';
+    const r=state.operations.mood[day], score=r?.score||0;
+    return `<section class="${compact?'mood-in-calendar':'card mood-card'}" id="mood-card"><div class="card-head"><h${compact?'3':'2'}>⭐ ${day===today()?'오늘 기분':'이날 기분'}</h${compact?'3':'2'}><button class="btn sm ghost" data-act="mood-open" data-d="${esc(day)}">통계 ›</button></div>
+      ${moodStars(score,day)}
+      <div class="mood-caption"><span class="muted small">${score?`${score}점 · ${MOOD_LABELS[score-1]}`:'별 하나만 눌러도 바로 기록돼요.'}</span>${r?`<button class="btn sm ghost" data-act="mood-edit" data-d="${esc(day)}">${r.note?'메모 수정':'+ 이유 메모'}</button>`:''}</div>
+      ${r?.note?`<p class="mood-note">${esc(r.note)}</p>`:''}
+      ${compact?'':'<p class="hint">기록은 선택이에요. 기존 개인 백업에 포함되며, 성과 점수에는 반영하지 않아요.</p>'}
+    </section>`;
+  }
+  function setMood(day,score,note){
+    if(localLoadError||!moodDateOkay(day)||!Number.isInteger(score)||score<1||score>5||typeof note!=='string'||note.length>300)return false;
+    const previous=state.operations.mood;
+    state.operations.mood={...previous,[day]:{score,note}};
+    if(!save()){state.operations.mood=previous;return false;}
+    return true;
+  }
+  function openMoodEdit(day){
+    if(!moodDateOkay(day)||localLoadError)return;
+    const r=state.operations.mood[day], dlg=$('#dlg');
+    dlg.innerHTML=`<form class="dlg" data-form="mood" data-d="${esc(day)}"><h2>⭐ ${shortDate(day)} 기분</h2>
+      ${moodStars(r?.score||0,day,true)}<input type="hidden" name="score" value="${r?.score||''}">
+      <p class="muted small" data-mood-label>${r?MOOD_LABELS[r.score-1]:'별점을 선택해 주세요.'}</p>
+      <label class="field"><span>왜 이런 기분이 들었어? (선택)</span><textarea name="note" maxlength="300" placeholder="한 줄이면 충분해요.">${esc(r?.note||'')}</textarea></label>
+      <p class="hint">기기와 기존 백업에 저장돼요. 비서 동기화를 켜면 비공개 저장소에도 포함되니 민감한 내용은 생략해도 돼요.</p>
+      <div class="row end">${r?`<button type="button" class="btn ghost danger" data-act="mood-delete" data-d="${esc(day)}" style="margin-right:auto">삭제</button>`:''}<button type="button" class="btn ghost" data-close>취소</button><button type="submit" class="btn primary">저장</button></div>
+    </form>`;
+    openDlg(dlg);
+  }
+  let moodPeriod='month', moodAnchor=null;
+  function moodPeriodBounds(){
+    const t=today(), a=moodAnchor&&moodAnchor<=t?moodAnchor:t;
+    const start=moodPeriod==='week'?weekStart(a):monthKey(a)+'-01';
+    const d=parseYmd(start);
+    const end=moodPeriod==='week'?addDays(start,6):ymd(new Date(d.getFullYear(),d.getMonth()+1,0));
+    return {start,end};
+  }
+  function shiftMoodPeriod(n){
+    const {start}=moodPeriodBounds(),d=parseYmd(start);
+    const next=moodPeriod==='week'?addDays(start,n*7):ymd(new Date(d.getFullYear(),d.getMonth()+n,1));
+    if(next>today())return;
+    moodAnchor=next;render();
+  }
+  function renderMood(){
+    const {start,end}=moodPeriodBounds(), t=today(), days=[];
+    for(let day=start;day<=end&&day<=t;day=addDays(day,1))days.push(day);
+    const records=days.filter(d=>state.operations.mood[d]);
+    const avg=records.length?(records.reduce((sum,d)=>sum+state.operations.mood[d].score,0)/records.length).toFixed(1):'–';
+    const label=moodPeriod==='week'?`${start.slice(0,4)}년 ${shortDate(start)} ~ ${end.slice(0,4)!==start.slice(0,4)?end.slice(0,4)+'년 ':''}${shortDate(end)}`:`${start.slice(0,4)}년 ${Number(start.slice(5,7))}월`;
+    return `<div class="stack"><section class="card mood-card" id="mood-stats"><div class="card-head"><h2>⭐ 기분 기록·통계</h2><button class="btn sm ghost" data-act="go" data-to="today">오늘로</button></div>
+      <div class="mood-period" role="group" aria-label="통계 기간">${[['week','주간'],['month','월간']].map(([k,l])=>`<button class="btn sm" data-act="mood-period" data-period="${k}" aria-pressed="${moodPeriod===k}">${l}</button>`).join('')}</div>
+      <div class="row between mood-nav"><button class="btn sm ghost" data-act="mood-shift" data-n="-1" aria-label="이전 기간">‹</button><strong>${label}</strong><button class="btn sm ghost" data-act="mood-shift" data-n="1" aria-label="다음 기간" ${end>=t?'disabled':''}>›</button></div>
+      <div class="grid2"><div class="stat"><b>${avg}</b><span>기록한 날의 평균 / 5</span></div><div class="stat"><b>${records.length}일</b><span>기분 기록</span></div></div>
+      ${days.length?`<div class="mood-chart" role="group" aria-label="날짜별 기분 추이">${days.map(day=>{const r=state.operations.mood[day];return `<button type="button" class="mood-day ${r?'has-score':''}" data-act="mood-edit" data-d="${day}" aria-label="${shortDate(day)} ${r?r.score+'점':'기록 없음'}"><span>${Number(day.slice(8))}</span><strong>${r?r.score:'–'}</strong><i aria-hidden="true" style="--level:${r?r.score:0}"></i></button>`;}).join('')}</div><p class="hint">– 기록 없음. 날짜를 눌러 수정하거나 기록해요. 미기록은 평균에서 제외해요.</p>`:'<p class="hint">아직 이 기간의 기록이 없어요.</p>'}
+
+    </section>
+    ${records.length?`<section class="card"><div class="card-head"><h2>기분과 이유</h2></div>${[...records].reverse().map(day=>{const r=state.operations.mood[day];return `<button class="mood-history" data-act="mood-edit" data-d="${day}"><span class="muted small">${shortDate(day)}</span><b>${'★'.repeat(r.score)}${'☆'.repeat(5-r.score)} <span class="muted small">${MOOD_LABELS[r.score-1]}</span></b>${r.note?`<span class="mood-note">${esc(r.note)}</span>`:''}</button>`;}).join('')}</section>`:''}</div>`;
   }
   /* ---------- 나를 알아가는 여정: 의무나 완료 점수 없이 남기는 실제 경험 ---------- */
   const journeyList = () => state.operations.journey.slice().reverse().sort((a,b)=>b.date.localeCompare(a.date));
@@ -1153,6 +1219,7 @@
 
     return `<div class="stack">
       ${operationsTodayCard()}
+      ${moodCard()}
       ${journeyCard()}
       ${reminderPanel(false)}
       ${showOnboard ? `<section class="card accent">
@@ -1535,6 +1602,7 @@
         <div class="card-head"><h2>${shortDate(calSel)}${calSel === t ? ' · 오늘' : ''}</h2><button class="btn sm primary" data-act="ev-add" data-d="${calSel}">+ 일정 추가</button></div>
         ${hol ? `<p class="cal-hol">🎉 ${esc(hol)}</p>` : ''}
         ${day.length ? day.map(evRow).join('') : '<p class="muted small day-none">일정이 없어요</p>'}
+        ${moodCard(calSel,true)}
         <div class="journey-day">
           <div class="card-head"><h3>🌱 I Like · 나만의 시간</h3></div>
           <div class="row journey-actions"><button class="btn sm" data-act="journey-plan" data-d="${calSel}">♡ 시간 잡기</button>${calSel<=t?`<button class="btn sm" data-act="journey-add" data-d="${calSel}">+ 경험 기록</button>`:''}</div>
@@ -2081,7 +2149,7 @@
   }
 
   /* ---------- 렌더 ---------- */
-  const TABS = { today: renderToday, cal: renderCal, money: renderMoney, more: renderMore, grow: renderGrow, vision: renderVision, review: renderReview, settings: renderSettings };
+  const TABS = { today: renderToday, cal: renderCal, money: renderMoney, more: renderMore, grow: renderGrow, vision: renderVision, review: renderReview, mood: renderMood, settings: renderSettings };
   let tab = TABS[location.hash.slice(1)] ? location.hash.slice(1) : 'cal';
 
   // 화면을 그리는 도중 입력칸이 사라지며 생기는 blur/change로 다시 그리기가 겹치지 않게 함
@@ -2235,6 +2303,33 @@
       case 'cal-filter': calFilterOpen = !calFilterOpen; render(); return;
       case 'cal-today': newDue='';calMonth = monthKey(today()); calSel = today(); render(); return;
       case 'cal-day': newDue='';calSel = el.dataset.d; render(); return;
+      case 'mood-rate': {
+        const day=el.dataset.d,score=Number(el.dataset.score);
+        if(setMood(day,score,state.operations.mood[day]?.note||'')){
+          render();document.querySelector('#mood-card [data-score="'+score+'"]')?.focus({preventScroll:true});
+        }return;
+      }
+      case 'mood-edit': openMoodEdit(el.dataset.d);return;
+      case 'mood-edit-score': {
+        const f=el.closest('form[data-form=mood]'),score=Number(el.dataset.score);
+        if(!f||!Number.isInteger(score)||score<1||score>5)return;
+        f.elements.score.value=score;
+        f.querySelector('[data-mood-label]').textContent=MOOD_LABELS[score-1];
+        f.querySelectorAll('.mood-star').forEach(b=>{const n=Number(b.dataset.score);b.classList.toggle('filled',n<=score);b.textContent=n<=score?'★':'☆';b.setAttribute('aria-pressed',String(n===score));});
+        return;
+      }
+      case 'mood-open': moodAnchor=el.dataset.d;moodPeriod='month';go('mood');return;
+      case 'mood-period': if(['week','month'].includes(el.dataset.period)){moodPeriod=el.dataset.period;render();}return;
+      case 'mood-shift': if(['-1','1'].includes(el.dataset.n))shiftMoodPeriod(Number(el.dataset.n));return;
+      case 'mood-delete': {
+        const day=el.dataset.d;
+        if(!moodDateOkay(day)||!state.operations.mood[day])return;
+        if(el.dataset.armed!=='1'){el.dataset.armed='1';el.textContent='한 번 더 누르면 삭제';return;}
+        const previous=state.operations.mood;
+        state.operations.mood={...previous};delete state.operations.mood[day];
+        if(!save()){state.operations.mood=previous;return;}
+        closeDlg();render();return;
+      }
       case 'journey-plan': openEvent(null,el.dataset.d||today(),true); return;
       case 'journey-add': openJourney(null,el.dataset.d||today()); return;
       case 'journey-edit': openJourney(id,undefined,!!el.closest('.journey-timeline')); return;
@@ -2836,6 +2931,10 @@
 
     if(kind==='inbox-revision'){decideWorkReview(f.dataset.id,f.dataset.revision,'revision_requested',val('note'));return;}
     if(kind==='work-outcome'){saveWorkOutcome(f.dataset.id,f.dataset.revision,val('note'));return;}
+    if(kind==='mood'){
+      if(!val('score')){toast('별점을 먼저 선택해 주세요.');return;}
+      if(setMood(f.dataset.d,Number(val('score')),val('note'))){closeDlg();render();toast('기분을 기록했어요.');}return;
+    }
     if(kind==='money-entry'){
       const date=val('date'),type=val('type'),amount=Number(val('amount'));
       if(!validDate(date)||!moneyType(type)||!val('amount')||!moneyNumber(amount)||amount<=0){toast('날짜, 종류와 0보다 큰 금액을 확인해 주세요.');return;}
