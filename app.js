@@ -3,7 +3,7 @@
 
   /* ---------- 기본 도구 ---------- */
   const KEY = 'life-dashboard-v1';
-  const APP_VERSION = '2027.01.02.4'; // 올릴 때마다 version.json 과 index.html 의 ?v= 도 같이 바꿈
+  const APP_VERSION = '2027.01.02.5'; // 올릴 때마다 version.json 과 index.html 의 ?v= 도 같이 바꿈
   const $ = (s, el = document) => el.querySelector(s);
   const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const uid = () => Math.random().toString(36).slice(2, 9) + Date.now().toString(36).slice(-4);
@@ -71,6 +71,7 @@
     tasks: [],
     slots: {},
     events: [],                                   // 일정 [{id, title, start, end, time, color, shape}]
+    calendarImportReceipts: [],                    // 이미 가져온 일괄 등록 배치 ID; 삭제한 일정 재등록 방지
     calView: { holidays: true, due: true, hiddenColors: [], colorNames: {} }, // 달력에 보일 것
     experiments: [],                              // 성장 실험 [{id, think, test, start, end, status:'run'|'done', result, what, learn, change, from, doneDate}]
     vision: {
@@ -156,6 +157,7 @@
   function validateMainRecord(d) {
     if(d.operations?.focusExtra!==undefined&&(!plainRecord(d.operations.focusExtra)||Object.values(d.operations.focusExtra).some(x=>!Array.isArray(x)||x.length>2||x.some(id=>typeof id!=='string'))))return false;
     if(!plainRecord(d)||!Array.isArray(d.tasks)||!d.tasks.every(validRecordId))return false;
+    if(d.calendarImportReceipts!==undefined&&(!Array.isArray(d.calendarImportReceipts)||d.calendarImportReceipts.some(x=>typeof x!=='string'||!/^[-A-Za-z0-9_]{1,60}$/.test(x))||new Set(d.calendarImportReceipts).size!==d.calendarImportReceipts.length))return false;
     for(const k of ['events','experiments','cats','serials','parked','reviews'])if(k in d&&(!Array.isArray(d[k])||!d[k].every(validRecordId)))return false;
     if(d.events?.some(e=>e.deadline!==undefined&&(!validDeadline(e.deadline)||(e.deadline.active&&(!validJourneyDate(e.start)||!!(e.end&&e.end!==e.start))))))return false;
     if(d.events?.some(e=>typeof e.start!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(e.start)))return false;
@@ -1727,6 +1729,77 @@
   const evMeta = (e) => isDeadline(e)?`${deadlineLabel(e)} · ${deadlineInfo(e).steps.length?deadlineInfo(e).checked+'/'+deadlineInfo(e).steps.length+' 단계':deadlineInfo(e).done?'완료':'마감일'}`: (evEnd(e) > e.start ? `${shortDate(e.start)} ~ ${shortDate(evEnd(e))} · ${daysBetween(e.start, evEnd(e)) + 1}일` : (e.time || '하루 종일'));
   const evRow = (e) => `<button type="button" class="ev-row" data-act="ev-edit" data-id="${e.id}"><i class="ev-dot c${evc(e)}"></i><span class="grow"><b>${e.personal===true?'♡ ':''}${esc(e.title)}</b><small class="muted">${evMeta(e)}${e.personal===true?' · 나만의 시간':''}${colorName(evc(e)) ? ` · ${esc(colorName(evc(e)))}` : ''}</small></span><span class="muted">›</span></button>`;
 
+  /* ---------- 사용자 확인 후 비공개 일정 배치 추가 (기존 기록과 병합) ---------- */
+  const CALENDAR_IMPORT_FILE='data/calendar-import.json';
+  let calendarImportRequest=0,calendarImportPending=null;
+  function parseCalendarImport(doc){
+    const idOk=x=>typeof x==='string'&&/^[A-Za-z0-9_-]{1,60}$/.test(x);
+    if(!plainRecord(doc)||doc.schema!==1||!Array.isArray(doc.batches)||doc.batches.length>30)throw Error('일정 가져오기 형식을 확인해 주세요.');
+    const ids=new Set();
+    return doc.batches.map(b=>{
+      if(!plainRecord(b)||!idOk(b.id)||ids.has(b.id)||typeof b.label!=='string'||!b.label.trim()||b.label.length>120||!Array.isArray(b.events)||!b.events.length||b.events.length>100)throw Error('일정 묶음 정보가 올바르지 않아요.');
+      ids.add(b.id);const rowIds=new Set();
+      const events=b.events.map(e=>{
+        if(!plainRecord(e)||typeof e.id!=='string'||!/^[-A-Za-z0-9_]{1,40}$/.test(e.id)||rowIds.has(e.id)||typeof e.title!=='string'||!e.title.trim()||e.title.length>160||!validJourneyDate(e.start)||typeof e.time!=='string'||(e.time&&!/^([01]\d|2[0-3]):[0-5]\d$/.test(e.time))||!Number.isInteger(e.color)||e.color<0||e.color>=EV_COLORS.length||typeof e.deadline!=='boolean')throw Error('잘못된 일정이 있어요. 기존 기록은 바꾸지 않았어요.');
+        rowIds.add(e.id);
+        return {id:'ci-'+b.id+'-'+e.id,title:e.title.trim(),start:e.start,end:'',time:e.time,color:e.color,shape:'arrow',reminder:-1,created:today(),...(e.deadline?{deadline:{active:true,done:false,steps:[]}}:{})};
+      });
+      return {id:b.id,label:b.label.trim(),events};
+    });
+  }
+  const normEventTitle=t=>String(t||'').normalize('NFKC').replace(/\s+/g,'').toLowerCase();
+  function calendarImportPlan(batch){
+    const known=state.events.slice(),rows=[];
+    for(const e of batch.events){
+      const duplicate=known.some(x=>x.id===e.id||(x.start===e.start&&normEventTitle(x.title)===normEventTitle(e.title)&&(!x.time||!e.time||x.time===e.time)));
+      rows.push({e,duplicate});if(!duplicate)known.push(e);
+    }
+    return rows;
+  }
+  function calendarImportMessage(d,msg){
+    d.innerHTML=`<div class="dlg calendar-import-dialog"><h2>일정 가져오기</h2><p class="hint">${esc(msg)}</p><div class="row end"><button type="button" class="btn ghost" data-close>닫기</button></div></div>`;
+  }
+  function showCalendarImport(d,batch){
+    const rows=calendarImportPlan(batch),count=rows.filter(x=>!x.duplicate).length;
+    d.innerHTML=`<div class="dlg calendar-import-dialog"><h2>일정 가져오기</h2><p class="muted small">${esc(batch.label)}</p>
+       <div class="grid2"><div class="stat"><b data-import-new>${count}건</b><span>새 일정</span></div><div class="stat"><b data-import-duplicate>${rows.length-count}건</b><span>중복 제외</span></div></div>
+       <div class="import-event-list">${rows.map(({e,duplicate})=>`<div class="import-event-row ${duplicate?'duplicate':''}"><time>${esc(e.start)}</time><div><b>${esc(e.title)}</b><small>${e.time?esc(e.time):'하루 종일'}${isDeadline(e)?' · D-day':''}${duplicate?' · 기존 일정 유지':''}</small></div>${duplicate?'<span class="muted small">제외</span>':''}</div>`).join('')}</div>
+       <p class="hint">이 기기에 있는 기존 일정은 삭제하거나 수정하지 않아요. 추가 알림도 만들지 않아요. 가져온 뒤 달력에서 제목을 수정할 수 있어요.</p>
+       <div class="row end"><button type="button" class="btn ghost" data-close>취소</button><button class="btn primary" data-act="calendar-import-apply">${count?count+'건 추가':'중복 확인 완료'}</button></div></div>`;
+  }
+  async function openCalendarImport(){
+    const d=$('#dlg');calendarImportPending=null;
+    const request=++calendarImportRequest;
+    if(localLoadError||!syncReady()){
+      calendarImportMessage(d,localLoadError?'기기 기록을 먼저 복구해야 해요.':'설정에서 비공개 비서 연결을 먼저 확인해 주세요.');openDlg(d);return;
+    }
+    const conn={repo:sync.repo,token:sync.token};
+    d.innerHTML=`<div class="dlg" data-import-request="${request}"><h2>일정 가져오기</h2><p class="hint">비공개 일정 목록을 확인 중이에요.</p><button type="button" class="btn ghost" data-close>닫기</button></div>`;openDlg(d);
+    const current=()=>request===calendarImportRequest&&currentConnection(conn)&&d.hasAttribute('open')&&!!d.querySelector('[data-import-request]');
+    try{
+      await verifyPrivateRepo(conn);if(!current())return;
+      const r=await ghFetch(CALENDAR_IMPORT_FILE,{cache:'no-store'},conn);if(!current())return;
+      if(r.status===404){calendarImportMessage(d,'가져올 일정 목록이 없어요.');return;}
+      if(!r.ok)throw Error(syncWhy(r.status));
+      const file=await r.json();if(!current())return;
+      if(file.encoding!=='base64'||typeof file.content!=='string')throw Error('일정 목록을 읽지 못했어요.');
+      const bytes=Uint8Array.from(atob(file.content.replace(/\s/g,'')),c=>c.charCodeAt(0));
+      const batches=parseCalendarImport(JSON.parse(new TextDecoder().decode(bytes)));
+      const batch=batches.find(b=>!state.calendarImportReceipts.includes(b.id));
+      if(!batch){calendarImportMessage(d,'새로 가져올 일정이 없어요. 이미 추가한 목록은 다시 등록되지 않아요.');return;}
+      calendarImportPending={batch,conn,request};showCalendarImport(d,batch);
+    }catch(e){if(current())calendarImportMessage(d,e instanceof TypeError?'연결을 확인해 주세요.':e.message);}
+  }
+  function applyCalendarImport(){
+    const pending=calendarImportPending;
+    if(localLoadError||!pending||pending.request!==calendarImportRequest||!currentConnection(pending.conn)||state.calendarImportReceipts.includes(pending.batch.id))return;
+    const {batch}=pending,plan=calendarImportPlan(batch),adds=plan.filter(x=>!x.duplicate).map(x=>x.e);
+    const old=state.events,receipts=state.calendarImportReceipts;
+    state.events=old.concat(adds);state.calendarImportReceipts=receipts.concat(batch.id);
+    if(!save()){state.events=old;state.calendarImportReceipts=receipts;return;}
+    calendarImportPending=null;
+    closeDlg();render();toast(`${adds.length}건 추가 · 중복 ${plan.length-adds.length}건 제외`);
+  }
   function renderCal() {
     const t = today();
     if (!calMonth) calMonth = monthKey(t);
@@ -1773,7 +1846,7 @@
         ${weeks.map((ws) => calWeek(ws, calMonth, t)).join('')}
       </div>
       <section class="card">
-        <div class="card-head"><h2>${shortDate(calSel)}${calSel === t ? ' · 오늘' : ''}</h2><button class="btn sm primary" data-act="ev-add" data-d="${calSel}">+ 일정 추가</button></div>
+        <div class="card-head"><h2>${shortDate(calSel)}${calSel === t ? ' · 오늘' : ''}</h2><div class="cal-event-actions"><button class="btn sm ghost" data-act="calendar-import-open">가져오기</button><button class="btn sm primary" data-act="ev-add" data-d="${calSel}">+ 일정 추가</button></div></div>
         ${hol ? `<p class="cal-hol">🎉 ${esc(hol)}</p>` : ''}
         ${day.length ? day.map(evRow).join('') : '<p class="muted small day-none">일정이 없어요</p>'}
         <div class="day-tasks" id="calendar-task-list">
@@ -2554,6 +2627,8 @@
         if(next.steps.length)return;next.done=!next.done;
         ev.deadline=next;if(!save()){ev.deadline=prev;return;}render();return;
       }
+      case 'calendar-import-open': await openCalendarImport();return;
+      case 'calendar-import-apply': applyCalendarImport();return;
       case 'ev-add': openEvent(null, el.dataset.d || calSel); return;
       case 'ev-edit': openEvent(id); return;
       case 'ev-del': {
