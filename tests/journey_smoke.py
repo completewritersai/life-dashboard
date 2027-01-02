@@ -1,17 +1,19 @@
 from playwright.sync_api import sync_playwright, expect
 import datetime,json,os
-today=datetime.datetime.now(datetime.timezone(datetime.timedelta(hours=9))).date()
-date=today.isoformat()
-earlier=(today-datetime.timedelta(days=1)).isoformat()
+today=datetime.date(2027,1,2);date=today.isoformat();earlier=(today-datetime.timedelta(days=1)).isoformat()
 fixture={"v":1,"tasks":[{"id":"old-task","text":"기존 작업","cat":"etc","done":False,"day":date}],"events":[{"id":"old-event","title":"기존 일정","start":date,"end":"","time":"10:00","color":0}],"operations":{"focus":{},"recovery":{},"decisions":[],"moneySummary":None}}
 with sync_playwright() as p:
  b=p.chromium.launch(executable_path=os.environ.get('CHROMIUM_PATH') or None,args=['--no-sandbox'])
  page=b.new_page(viewport={'width':390,'height':844},device_scale_factor=1,is_mobile=True,has_touch=True,timezone_id='Asia/Seoul')
  errors=[];page.on("pageerror",lambda e:errors.append(str(e)))
+ page.clock.install(time=datetime.datetime(2027,1,2,11,tzinfo=datetime.timezone(datetime.timedelta(hours=9))))
  page.add_init_script(script=f"""if(!localStorage.getItem('test-seeded')){{localStorage.setItem('life-dashboard-v1',JSON.stringify({json.dumps(fixture,ensure_ascii=False)}));localStorage.setItem('test-seeded','1');}}""")
  page.goto(os.environ.get('TEST_BASE_URL','http://127.0.0.1:8765/'))
+ def state():return page.evaluate("JSON.parse(localStorage.getItem('life-dashboard-v1'))")
  expect(page.locator('.ev-row')).to_contain_text('기존 일정')
- page.locator('[data-act=journey-plan]').click()
+ expect(page.locator('[data-act=journey-add],.journey-day,.cd-journey,#mood-card')).to_have_count(0)
+ page.locator('[data-tab=today]').click()
+ page.locator('#journey [data-act=journey-plan]').click()
  form=page.locator('form[data-form=event]')
  expect(form.locator('[name=personal]')).to_be_checked()
  expect(form.locator('[name=reminder]')).to_have_value('-1')
@@ -19,28 +21,26 @@ with sync_playwright() as p:
  form.locator('[name=hasTime]').check()
  form.locator('[name=time]').fill('15:00')
  form.get_by_role('button',name='저장',exact=True).click()
+ expect(page.locator('#journey')).to_contain_text('나만의 독서')
+ page.locator('[data-tab=cal]').click()
  expect(page.locator('.ev-row').filter(has_text='나만의 독서')).to_contain_text('나만의 시간')
  expect(page.locator('.cchip').filter(has_text='나만의 독서')).to_contain_text('♡')
- page.locator('.ev-row').filter(has_text='나만의 독서').click()
- expect(page.locator('[name=personal]')).to_be_checked()
- page.get_by_role('button',name='취소',exact=True).click()
- page.locator('[data-act=journey-add]').click()
+ expect(page.locator('[data-act=journey-add],.cd-journey')).to_have_count(0)
+ page.locator('[data-tab=today]').click()
+ page.locator('#journey [data-act=journey-add]').click()
  f=page.locator('form[data-form=journey]')
  expect(f.locator('[name=date]')).not_to_be_visible()
  expect(f.locator('[name=minutes]')).not_to_be_visible()
  expect(f.locator('[name=feeling]')).not_to_be_visible()
- if os.environ.get('TEST_LIKE_SCREENSHOT'):f.screenshot(path=os.environ['TEST_LIKE_SCREENSHOT'])
  f.locator('[name=action]').fill('산책')
  f.get_by_text('날짜·시간·느낌 (선택)',exact=True).click()
  f.locator('[name=minutes]').fill('20')
  f.locator('[name=feeling]').fill('바람이 좋았다 <img src=x>')
- f.get_by_role('button',name='저장').click()
- expect(page.locator('.journey-row')).to_contain_text('산책')
- expect(page.locator('.cd-journey')).to_have_count(1)
- expect(page.locator('.journey-row img')).to_have_count(0)
- page.locator('[data-tab=today]').click()
- expect(page.locator('#journey')).to_contain_text('나만의 독서')
+ f.get_by_role('button',name='저장',exact=True).click()
+ expect(page.locator('#journey .journey-row')).to_contain_text('산책')
+ expect(page.locator('#journey .journey-row img')).to_have_count(0)
  expect(page.locator('#journey')).to_contain_text('20분')
+ # Add today and yesterday records. Yesterday remains in data, not Today's card.
  for i,action in enumerate(['음악 듣기','아무것도 하지 않기']):
   page.locator('#journey [data-act=journey-add]').click()
   f=page.locator('form[data-form=journey]')
@@ -48,68 +48,56 @@ with sync_playwright() as p:
   if i==1:
    f.get_by_text('날짜·시간·느낌 (선택)',exact=True).click()
    f.locator('[name=date]').fill(earlier)
-  f.get_by_role('button',name='저장').click()
- expect(page.locator('#journey .journey-row')).to_have_count(3)
- row=page.locator('#journey .journey-row').filter(has_text='산책')
- expect(row).to_be_visible()
- row.click()
+  f.get_by_role('button',name='저장',exact=True).click()
+ expect(page.locator('#journey .journey-row')).to_have_count(2)
+ expect(page.locator('#journey')).not_to_contain_text('아무것도 하지 않기')
+ assert len(state()['operations']['journey'])==3
+ page.locator('#journey .journey-row').filter(has_text='산책').click()
  f=page.locator('form[data-form=journey]')
  expect(f.locator('[name=feeling]')).to_be_visible()
  f.locator('[name=feeling]').fill('또 하고 싶다')
- f.get_by_role('button',name='저장').click()
+ f.get_by_role('button',name='저장',exact=True).click()
  expect(page.locator('#journey .journey-row').filter(has_text='산책')).to_contain_text('또 하고 싶다')
- main=page.evaluate("JSON.parse(localStorage.getItem('life-dashboard-v1'))")
- assert len(main['operations']['journey'])==3
- assert len(main['tasks'])==1 and main['tasks'][0]['text']=='기존 작업'
- assert main['operations']['focus']=={} and main['operations']['recovery']=={}
- assert len(main['events'])==2
  page.reload()
- expect(page.locator('#journey')).to_contain_text('나만의 독서')
- expect(page.locator('#journey .journey-row')).to_have_count(3)
- if os.environ.get('TEST_JOURNEY_SCREENSHOT'):page.locator('#journey').screenshot(path=os.environ['TEST_JOURNEY_SCREENSHOT'])
+ expect(page.locator('#journey .journey-row')).to_have_count(2)
+ # Calendar neither exposes experience notes nor indicators on older days.
  page.locator('[data-tab=cal]').click()
- expect(page.locator('.cd-journey')).to_have_count(2)
  page.locator('[data-act=cal-day][data-d="'+earlier+'"]').click()
- expect(page.locator('.journey-day')).to_contain_text('아무것도 하지 않기')
- page.locator('.journey-day .journey-row').click()
- page.locator('[data-act=journey-delete]').click()
- page.locator('[data-act=journey-delete]').click()
- expect(page.locator('.cd-journey')).to_have_count(1)
- assert len(page.evaluate("JSON.parse(localStorage.getItem('life-dashboard-v1')).operations.journey"))==2
- # Single tap saves on the selected calendar date, all extra fields stay empty.
- page.locator('[data-act=journey-add]').click()
- f=page.locator('form[data-form=journey]')
- expect(f.locator('[name=date]')).not_to_be_visible()
- f.get_by_role('button',name='독서',exact=True).click()
- expect(f).not_to_be_visible()
- items=page.evaluate("JSON.parse(localStorage.getItem('life-dashboard-v1')).operations.journey")
- reading=[x for x in items if x['action']=='독서']
- assert len(reading)==1 and reading[0]['date']==earlier and reading[0]['minutes'] is None and reading[0]['feeling']==''
+ expect(page.locator('[data-act=journey-add],.journey-day,.cd-journey,#mood-card')).to_have_count(0)
+ page.locator('[data-tab=today]').click()
+ page.locator('[data-act=journey-open-stats]').click()
+ history=page.locator('#stats-like-history');expect(history).to_be_visible()
+ expect(history.locator('.journey-row')).to_have_count(3)
+ expect(history.locator('.journey-day-label')).to_have_count(2)
+ expect(history).to_contain_text('아무것도 하지 않기')
+ # Editing/deleting an old record remains possible from statistics.
+ history.locator('.journey-row').filter(has_text='아무것도 하지 않기').click()
+ page.locator('[data-act=journey-delete]').click();page.locator('[data-act=journey-delete]').click()
+ expect(history.locator('.journey-row')).to_have_count(2)
+ assert len(state()['operations']['journey'])==2
+ # No duplicate entry; one-tap still saves Today with optional fields empty.
  page.locator('[data-tab=today]').click()
  page.locator('#journey [data-act=journey-add]').click()
  f=page.locator('form[data-form=journey]')
- f.locator('[name=action]').fill('커피 향')
- f.get_by_role('button',name='저장',exact=True).click()
+ f.get_by_role('button',name='독서',exact=True).click()
+ items=state()['operations']['journey']
+ reading=[x for x in items if x['action']=='독서'];assert len(reading)==1 and reading[0]['date']==date and reading[0]['minutes'] is None and reading[0]['feeling']==''
  page.locator('#journey [data-act=journey-add]').click()
- f=page.locator('form[data-form=journey]')
- f.get_by_role('button',name='커피 향',exact=True).click()
- items=page.evaluate("JSON.parse(localStorage.getItem('life-dashboard-v1')).operations.journey")
- assert len([x for x in items if x['action']=='커피 향' and x['date']==date])==2
- assert [x for x in items if x['action']=='산책'][0]['minutes']==20
- expect(page.locator('#journey .journey-memory')).to_have_count(3)
- expect(page.locator('#journey .journey-day-label')).to_have_count(1)
- page.get_by_role('button',name='전체 보기').click()
+ f=page.locator('form[data-form=journey]');f.locator('[name=action]').fill('커피 향');f.get_by_role('button',name='저장',exact=True).click()
+ page.locator('#journey [data-act=journey-add]').click()
+ f=page.locator('form[data-form=journey]');f.get_by_role('button',name='커피 향',exact=True).click()
  expect(page.locator('#journey .journey-memory')).to_have_count(5)
- expect(page.locator('#journey .journey-day-label')).to_have_count(2)
- page.get_by_role('button',name='접기').click()
- expect(page.locator('#journey .journey-memory')).to_have_count(3)
-
- page.locator('[data-tab=more]').click()
- page.locator('[data-to=review]').click()
- # On Mondays the app intentionally opens the previous week for review.
- if page.get_by_role('button',name='다음 주').is_enabled(): page.get_by_role('button',name='다음 주').click()
+ assert len([x for x in state()['operations']['journey'] if x['action']=='커피 향'])==2
+ assert [x for x in state()['operations']['journey'] if x['action']=='산책'][0]['minutes']==20
+ assert len(state()['tasks'])==1 and len(state()['events'])==2
+ page.locator('#journey').screenshot(path='/tmp/like-today-clean.png')
+ page.locator('[data-tab=more]').click();page.locator('[data-to=review]').click()
  expect(page.get_by_role('heading',name='이번 주 나만의 순간')).to_be_visible()
- expect(page.locator('.journey-card')).to_contain_text('산책')
+ expect(page.locator('.journey-card .journey-row')).to_have_count(0)
+ page.locator('[data-act=review-likes]').click()
+ expect(history.locator('.journey-row')).to_have_count(5)
+ history.scroll_into_view_if_needed();page.locator('.stats-likes').screenshot(path='/tmp/like-history-clean.png')
+ page.locator('[data-act=stats-shift][data-n="-1"]').click();expect(history.locator('.journey-row')).to_have_count(0)
  assert not errors,errors
- print('PASS: legacy migration; private scheduled time, no default reminder, accumulating date/action/minutes/feeling, escaped text, edit/delete, reload, calendar markers and weekly review separate from tasks.')
+ print('PASS calendar clean, today only, planned time retained, optional and quick entry, past history stats, edit/delete, period isolation, weekly link, persistence, no duplicate records')
  b.close()

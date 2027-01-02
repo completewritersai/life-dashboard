@@ -28,7 +28,9 @@ with sync_playwright() as p:
         if score is not None: dialog.locator(f'[data-score="{score}"]').tap()
         dialog.locator('textarea[name=note]').fill(note)
         dialog.get_by_role('button',name='저장',exact=True).tap()
-    # Calendar defaults to now, quick rate then edit on Today.
+    # Calendar is schedule-only; rate and edit on Today.
+    expect(card()).to_have_count(0)
+    page.locator('.tabs [data-tab=today]').tap()
     expect(card()).to_contain_text('오늘 기분')
     rate(4)
     assert state()['operations']['mood']=={day:{'score':4,'note':''}}
@@ -93,7 +95,9 @@ with sync_playwright() as p:
     assert len(state()['operations']['mood'])==3
     assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
     page.locator('.tabs [data-tab=cal]').tap()
-    # Calendar date selection can open a past date; no control for future.
+    # No mood entry card on any calendar day, including past and today.
+    page.locator('[data-act=cal-day][data-d="'+day+'"]').first.tap()
+    expect(card()).to_have_count(0)
     page.locator('[data-act=cal-day][data-d="2027-01-03"]').first.tap()
     expect(card()).to_have_count(0)
     # Actual export/import roundtrip in fresh browser storage, without a remote connection.
@@ -117,4 +121,4 @@ with sync_playwright() as p:
     assert bad.evaluate("JSON.parse(localStorage.getItem('life-dashboard-v1')).operations.mood['2027-01-02'].score")==6
     assert not errors,errors
     browser.close()
-    print('PASS: calendar and Today, single-tap, optional note, week/month/date boundaries, history edit/delete, reload, backup roundtrip, existing data, invalid record preservation, mobile width')
+    print('PASS: calendar-free mood, Today single-tap, optional note, week/month/date boundaries, history edit/delete, reload, backup roundtrip, existing data, invalid record preservation, mobile width')
