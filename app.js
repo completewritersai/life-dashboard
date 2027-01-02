@@ -3,7 +3,7 @@
 
   /* ---------- 기본 도구 ---------- */
   const KEY = 'life-dashboard-v1';
-  const APP_VERSION = '2027.01.02.2'; // 올릴 때마다 version.json 과 index.html 의 ?v= 도 같이 바꿈
+  const APP_VERSION = '2027.01.02.3'; // 올릴 때마다 version.json 과 index.html 의 ?v= 도 같이 바꿈
   const $ = (s, el = document) => el.querySelector(s);
   const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const uid = () => Math.random().toString(36).slice(2, 9) + Date.now().toString(36).slice(-4);
@@ -150,10 +150,14 @@
     && typeof r.action === 'string' && !!r.action.trim() && r.action.length <= 160
     && typeof r.feeling === 'string' && r.feeling.length <= 500
     && (r.minutes === null || (Number.isInteger(r.minutes) && r.minutes >= 1 && r.minutes <= 1440));
+  const validDeadline = x => plainRecord(x) && typeof x.active==='boolean' && typeof x.done==='boolean' &&
+    Array.isArray(x.steps) && x.steps.length<=12 && x.steps.every(y=>validRecordId(y)&&typeof y.id==='string'&&typeof y.text==='string'&&!!y.text.trim()&&y.text.length<=100&&typeof y.done==='boolean') &&
+    new Set(x.steps.map(y=>y.id)).size===x.steps.length;
   function validateMainRecord(d) {
     if(d.operations?.focusExtra!==undefined&&(!plainRecord(d.operations.focusExtra)||Object.values(d.operations.focusExtra).some(x=>!Array.isArray(x)||x.length>2||x.some(id=>typeof id!=='string'))))return false;
     if(!plainRecord(d)||!Array.isArray(d.tasks)||!d.tasks.every(validRecordId))return false;
     for(const k of ['events','experiments','cats','serials','parked','reviews'])if(k in d&&(!Array.isArray(d[k])||!d[k].every(validRecordId)))return false;
+    if(d.events?.some(e=>e.deadline!==undefined&&(!validDeadline(e.deadline)||(e.deadline.active&&(!validJourneyDate(e.start)||!!(e.end&&e.end!==e.start))))))return false;
     if(d.events?.some(e=>typeof e.start!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(e.start)))return false;
     if(d.serials?.some(w=>'eps' in w&&(!Array.isArray(w.eps)||!w.eps.every(validRecordId))))return false;
     if(d.reviews?.some(x=>'next' in x&&!Array.isArray(x.next)))return false;
@@ -1571,12 +1575,14 @@
     '2027-10-03': '개천절', '2027-10-04': '대체공휴일', '2027-10-09': '한글날', '2027-10-11': '대체공휴일', '2027-12-25': '성탄절', '2027-12-27': '대체공휴일',
   };
   let calMonth = null;       // 보고 있는 달 'YYYY-MM'
+  let calTaskView = 'tasks'; // 달력의 할 일 / 진행 상황 전환
   let calSel = null;         // 고른 날 'YYYY-MM-DD'
   let calFilterOpen = false; // '표시' 설정을 펼친 상태
   let pullOpen = false;      // '다른 할 일에서 가져오기'를 펼친 상태 (다시 그려도 유지)
   document.addEventListener('toggle', (e) => { if (e.target.dataset?.keep === 'pull') pullOpen = e.target.open; }, true);
   const findEv = (id) => state.events.find((x) => x.id === id);
-  const evEnd = (e) => (e.end && e.end > e.start ? e.end : e.start);
+  const isDeadline = e=>e?.deadline?.active===true;
+  const evEnd = (e) => isDeadline(e)?e.start:(e.end && e.end > e.start ? e.end : e.start);
   const evc = (e) => Math.min(EV_COLORS.length - 1, Math.max(0, Number(e.color) || 0));
   const evSort = (a, b) => (a.time || '').localeCompare(b.time || '') || a.start.localeCompare(b.start);
   // 달력에 보일 것 고르기
@@ -1623,13 +1629,47 @@
       return `<button type="button" class="${cls}" data-act="cal-day" data-d="${d}" style="grid-column:${i + 1};grid-row:1/-1" aria-label="${shortDate(d)}${h ? ' ' + esc(h) : ''}${due ? ` 마감 할 일 ${due}개` : ''}${hasJourney?' 나만의 순간 기록 있음':''}"><span class="cd-n">${Number(d.slice(8))}${hasJourney?'<span class="cd-journey" aria-hidden="true">♡</span>':''}</span>${h ? `<span class="cd-h">${esc(h)}</span>` : ''}${due ? `<i class="cd-dot ${d < t ? 'late' : ''}"></i>` : ''}</button>`;
     }).join('');
     const items = placed.map(({ e, kind, c0, c1, L }) => (kind === 'chip'
-      ? `<span class="cchip c${evc(e)}" style="grid-column:${c0 + 1};grid-row:${2 + L}">${e.personal===true?'♡ ':''}${esc(e.title)}</span>`
+      ? `<span class="cchip c${evc(e)} ${isDeadline(e)?'deadline-chip':''}" ${isDeadline(e)?'data-deadline-chip="'+esc(e.id)+'"':''} style="grid-column:${c0 + 1};grid-row:${2 + L}">${isDeadline(e)?'⚑ ':e.personal===true?'♡ ':''}${esc(e.title)}</span>`
       : `<div class="cbar c${evc(e)} ${kind === 'fill' ? 'fill' : ''} ${e.start < ws ? 'ol' : ''} ${evEnd(e) > we ? 'or' : ''}" style="grid-column:${c0 + 1}/${c1 + 2};grid-row:${2 + L}"><span class="cb-line"></span><span class="cb-t">${e.personal===true?'♡ ':''}${esc(e.title)}</span></div>`)).join('');
     const mores = hidden.map((n, i) => (n ? `<span class="cmore" style="grid-column:${i + 1};grid-row:${2 + MAXL}">+${n}</span>` : '')).join('');
     return `<div class="cweek" style="grid-template-rows:${rows}">${dayBtns}${items}${mores}</div>`;
   }
 
-  const evMeta = (e) => (evEnd(e) > e.start ? `${shortDate(e.start)} ~ ${shortDate(evEnd(e))} · ${daysBetween(e.start, evEnd(e)) + 1}일` : (e.time || '하루 종일'));
+  const deadlineInfo = e=>{
+    const steps=e.deadline?.steps||[], checked=steps.filter(x=>x.done).length;
+    return {steps,checked,done:steps.length>0?checked===steps.length:e.deadline?.done===true};
+  };
+  function deadlineLabel(e) {
+    if(deadlineInfo(e).done)return '완료';
+    const n=daysBetween(today(),e.start);
+    return n===0?'D-day':n>0?'D-'+n:'D+'+Math.abs(n);
+  }
+  function renderDeadlines(){
+    const all=state.events.filter(isDeadline).sort((a,b)=>Number(deadlineInfo(a).done)-Number(deadlineInfo(b).done)||a.start.localeCompare(b.start));
+    const active=all.filter(e=>!deadlineInfo(e).done), completed=all.filter(e=>deadlineInfo(e).done);
+    const card=e=>{
+      const {steps,checked,done}=deadlineInfo(e), pct=steps.length?Math.round(checked/steps.length*100):done?100:0;
+      return `<article class="deadline-card" data-deadline-id="${esc(e.id)}"><div class="row between"><span class="deadline-badge ${done?'done':e.start<=today()?'urgent':''}">${deadlineLabel(e)}</span><span class="small muted">${esc(shortDate(e.start))} 마감</span></div>
+        <div class="deadline-title"><b>${esc(e.title)}</b><button class="btn sm ghost" data-act="ev-edit" data-id="${esc(e.id)}">편집</button></div>
+        <div class="deadline-progress row between"><span>${steps.length?checked+'/'+steps.length+' 단계':done?'완료':'단계 미설정'}</span><b>${steps.length||done?pct+'%':'—'}</b></div>
+        ${steps.length||done?`<progress class="deadline-bar" max="100" value="${pct}" aria-label="실제 완료 단계"></progress>`:''}
+        ${steps.length?`<div class="deadline-steps">${steps.map((step,i)=>`<button type="button" class="deadline-step ${step.done?'done':''}" aria-pressed="${step.done}" data-act="deadline-step" data-id="${esc(e.id)}" data-step="${esc(step.id)}"><span class="deadline-check">${step.done?'✓':i+1}</span><span>${esc(step.text)}</span></button>`).join('')}</div>`:`<button class="btn sm ${done?'ghost':'primary'}" data-act="deadline-complete" data-id="${esc(e.id)}">${done?'완료 취소':'완료하기'}</button>`}
+      </article>`;
+    };
+    return `<div class="deadline-list"><div class="card-head"><h3>진행 중인 마감</h3><span class="muted">${active.length}개</span></div>
+      ${active.length?active.map(card).join(''):'<p class="empty">진행 중인 마감일이 없어요.<br>달력에서 마감 날짜를 선택해 일정을 추가하세요.</p>'}
+      ${completed.length?`<details class="deadline-finished"><summary>완료한 마감 ${completed.length}개</summary>${completed.map(card).join('')}</details>`:''}</div>`;
+  }
+  function updateDeadlineFields(form){
+    const on=form.elements.isDeadline.checked;
+    form.querySelector('[data-deadline-fields]').hidden=!on;
+    form.querySelector('[data-event-end]').hidden=on;
+    form.querySelector('[data-event-tip]').hidden=on;
+    form.querySelector('[data-event-shape]').hidden=on;
+    form.querySelector('[data-event-start-label]').textContent=on?'마감일':'시작';
+    form.querySelector('.ev-dates').classList.toggle('single',on);
+  }
+  const evMeta = (e) => isDeadline(e)?`${deadlineLabel(e)} · ${deadlineInfo(e).steps.length?deadlineInfo(e).checked+'/'+deadlineInfo(e).steps.length+' 단계':deadlineInfo(e).done?'완료':'마감일'}`: (evEnd(e) > e.start ? `${shortDate(e.start)} ~ ${shortDate(evEnd(e))} · ${daysBetween(e.start, evEnd(e)) + 1}일` : (e.time || '하루 종일'));
   const evRow = (e) => `<button type="button" class="ev-row" data-act="ev-edit" data-id="${e.id}"><i class="ev-dot c${evc(e)}"></i><span class="grow"><b>${e.personal===true?'♡ ':''}${esc(e.title)}</b><small class="muted">${evMeta(e)}${e.personal===true?' · 나만의 시간':''}${colorName(evc(e)) ? ` · ${esc(colorName(evc(e)))}` : ''}</small></span><span class="muted">›</span></button>`;
 
   function renderCal() {
@@ -1687,8 +1727,12 @@
           <div class="row journey-actions"><button class="btn sm" data-act="journey-plan" data-d="${calSel}">♡ 시간 잡기</button>${calSel<=t?`<button class="btn sm" data-act="journey-add" data-d="${calSel}">+ 경험 기록</button>`:''}</div>
           ${journeyList().filter(r=>r.date===calSel).map(journeyRow).join('')}
         </div>
-        <div class="day-tasks">
-          <div class="card-head"><h3>✅ ${who} 할 일</h3><span class="muted">${openLeft ? `${openLeft}개 남음` : ''}</span></div>
+        <div class="day-tasks" id="calendar-task-list">
+          <div class="cal-task-tabs" role="group" aria-label="할 일 목록 보기">
+            <button class="btn sm ${calTaskView==='tasks'?'primary':'ghost'}" aria-pressed="${calTaskView==='tasks'}" data-act="cal-task-view" data-v="tasks">할 일</button>
+            <button class="btn sm ${calTaskView==='progress'?'primary':'ghost'}" aria-pressed="${calTaskView==='progress'}" data-act="cal-task-view" data-v="progress">진행 상황</button>
+          </div>
+          ${calTaskView==='progress'?renderDeadlines():`<div class="card-head"><h3>✅ ${who} 할 일</h3><span class="muted">${openLeft ? `${openLeft}개 남음` : ''}</span></div>
           ${pendingPeak && findPeak(pendingPeak) ? `<div class="peak-link">⛰️ <b>${esc(findPeak(pendingPeak).text)}</b>${pendingStep && findStep(findPeak(pendingPeak), pendingStep) ? ` › ${esc(findStep(findPeak(pendingPeak), pendingStep).text)}` : ''}을(를) 위한 일로 넣어요. 끝내면 작은 목표도 함께 체크돼요. 종류를 고르고 <b>추가</b>를 누르세요. <button class="btn sm ghost" data-act="peak-unlink">연결 빼기</button></div>` : ''}
           <form class="add-task" data-form="task" data-day="${calSel}">
             <input name="task" placeholder="${who} 할 일 (예: 은행 서류 내기)" autocomplete="off" id="task-input">
@@ -1697,17 +1741,17 @@
           <div class="chips" style="margin-top:8px" role="radiogroup" aria-label="종류">
             ${catList().map((c) => `<label class="chip-radio"><input type="radio" name="cat" value="${esc(c.id)}" data-act="pick-cat" ${newCat === c.id ? 'checked' : ''}><span>${esc(c.icon)} ${esc(c.label)}</span></label>`).join('')}
           </div>
-          <div style="margin-top:10px">${dayTasks.length ? dayTasks.map((x) => taskRow(x, '', true)).join('') : `<p class="empty">${who} 할 일이 아직 없어요.<br>위에 적거나, 아래 다른 할 일에서 가져와요.</p>`}</div>
+          <div style="margin-top:10px">${dayTasks.length ? dayTasks.map((x) => taskRow(x, '', true)).join('') : `<p class="empty">${who} 할 일이 아직 없어요.<br>위에 적거나, 아래 다른 할 일에서 가져와요.</p>`}</div>`}
         </div>
       </section>
 
-      ${late.length ? `<section class="card late-card">
+      ${calTaskView==='tasks'&&late.length ? `<section class="card late-card">
         <div class="card-head"><h2>⏰ 지난 날 못 한 일</h2><span class="muted">${late.length}개</span></div>
         <p class="muted small" style="margin-bottom:6px">오늘 할 거면 ☀️ 오늘로 옮겨요.</p>
         ${late.map((x) => taskRow(x, toDay(x))).join('')}
       </section>` : ''}
 
-      ${rest.length ? `<section class="card">
+      ${calTaskView==='tasks'&&rest.length ? `<section class="card">
         <details ${pullOpen ? 'open' : ''} data-keep="pull" class="pull">
           <summary><b>📥 다른 할 일에서 가져오기</b><span class="muted small">${rest.length}개</span></summary>
           <div style="margin-top:8px">${rest.map((x) => taskRow(x, toDay(x))).join('')}</div>
@@ -1724,11 +1768,16 @@
       <h2>${id ? '일정 고치기' : personal?'♡ 나만의 시간 잡기':'📅 일정 추가'}</h2>
       <label class="field"><span>제목</span><input name="title" value="${esc(e.title)}" placeholder="${personal?'예: 좋아하는 카페에서 책 읽기':'예: 대본 수정'}" autocomplete="off" required></label>
       <label class="fl"><input type="checkbox" name="personal" ${e.personal===true?'checked':''}><span>♡ 나만을 위한 시간 (업무 할 일과 별개)</span></label>
-      <div class="grid2 ev-dates">
-        <label class="field"><span>시작</span><input type="date" name="start" value="${esc(e.start)}" required></label>
-        <label class="field"><span>끝나는 날</span><input type="date" name="end" value="${esc(e.end || '')}"></label>
+      <label class="fl"><input type="checkbox" name="isDeadline" ${isDeadline(e)?'checked':''}><span>D-day · 마감일로 등록</span></label>
+      <div class="grid2 ev-dates ${isDeadline(e)?'single':''}">
+        <label class="field"><span data-event-start-label>${isDeadline(e)?'마감일':'시작'}</span><input type="date" name="start" value="${esc(e.start)}" required></label>
+        <label class="field" data-event-end ${isDeadline(e)?'hidden':''}><span>끝나는 날</span><input type="date" name="end" value="${esc(e.end || '')}"></label>
       </div>
-      <p class="hint">끝나는 날은 여러 날일 때만 넣어요. 비워 두면 하루짜리예요.</p>
+      <p class="hint" data-event-tip ${isDeadline(e)?'hidden':''}>끝나는 날은 여러 날일 때만 넣어요. 비워 두면 하루짜리예요.</p>
+      <div data-deadline-fields ${isDeadline(e)?'':'hidden'}>
+        <label class="field"><span>진행 단계 (선택 · 한 줄에 하나)</span><textarea name="deadlineSteps" rows="3" maxlength="1300" placeholder="예: 초고 작성&#10;수정&#10;최종 확인">${esc((e.deadline?.steps||[]).map(x=>x.text).join('\n'))}</textarea></label>
+        <p class="hint">달력에는 이 마감일만 표시되고, 단계는 할 일 → 진행 상황에서 체크해요. 기존 단계의 이름을 바꾸면 그 단계는 다시 확인해야 해요.</p>
+      </div>
       <div class="field ev-time">
         <label class="fl"><input type="checkbox" name="hasTime" ${e.time ? 'checked' : ''}><span>시간 정하기 <small class="muted">(하루짜리만)</small></span></label>
         <input type="time" name="time" value="${esc(e.time || '09:00')}" ${e.time ? '' : 'hidden'} aria-label="시간">
@@ -1737,7 +1786,7 @@
       <p class="hint">앱을 열어 둔 동안 알림을 표시해요. 앱을 닫아도 알림이 필요하면 저장 후 캘린더 파일을 받아 아이폰 캘린더에 추가하세요.</p>
       ${id?`<button type="button" data-act="event-ics" data-id="${esc(id)}" class="btn sm">📅 저장된 일정 캘린더 파일 받기</button>`:''}
       <div class="field"><span>색</span><div class="swatches">${EV_COLORS.map((n, i) => `<label class="sw"><input type="radio" name="color" value="${i}" ${evc(e) === i ? 'checked' : ''}><span class="c${i}" title="${esc(colorName(i) || n)}"></span></label>`).join('')}</div></div>
-      <div class="field"><span>여러 날일 때 모양</span><div class="chips">${[['arrow', '↔ 화살표'], ['fill', '▬ 칸']].map(([v, l]) => `<label class="chip-radio"><input type="radio" name="shape" value="${v}" ${(e.shape === 'fill' ? 'fill' : 'arrow') === v ? 'checked' : ''}><span>${l}</span></label>`).join('')}</div></div>
+      <div class="field" data-event-shape ${isDeadline(e)?'hidden':''}><span>여러 날일 때 모양</span><div class="chips">${[['arrow', '↔ 화살표'], ['fill', '▬ 칸']].map(([v, l]) => `<label class="chip-radio"><input type="radio" name="shape" value="${v}" ${(e.shape === 'fill' ? 'fill' : 'arrow') === v ? 'checked' : ''}><span>${l}</span></label>`).join('')}</div></div>
       <div class="row end">
         ${id ? `<button type="button" class="btn ghost danger" data-act="ev-del" data-id="${id}" style="margin-right:auto">삭제</button>` : ''}
         <button type="button" class="btn ghost" data-close>취소</button><button class="btn primary">저장</button>
@@ -2229,7 +2278,10 @@
 
   /* ---------- 렌더 ---------- */
   const TABS = { today: renderToday, cal: renderCal, money: renderMoney, more: renderMore, grow: renderGrow, vision: renderVision, review: renderReview, mood: renderMood, stats: renderStats, settings: renderSettings };
-  let tab = TABS[location.hash.slice(1)] ? location.hash.slice(1) : 'cal';
+  const hashRoute=()=>location.hash==='#progress'?'cal':location.hash==='#inbox'?'today':TABS[location.hash.slice(1)]?location.hash.slice(1):'cal';
+  const hashScroll=()=>{ if(location.hash==='#progress')$('#calendar-task-list')?.scrollIntoView({block:'start'});if(location.hash==='#inbox')$('#assistant-inbox')?.scrollIntoView({block:'start'}); };
+  let tab=hashRoute();
+  if(location.hash==='#progress')calTaskView='progress';
 
   // 화면을 그리는 도중 입력칸이 사라지며 생기는 blur/change로 다시 그리기가 겹치지 않게 함
   let rendering = false, renderAgain = false;
@@ -2263,12 +2315,13 @@
 
   // '뒤로' 버튼이나 주소 변경으로 탭이 바뀌면 그 탭을 보여 줌
   function syncFromHash() {
-    const t = TABS[location.hash.slice(1)] ? location.hash.slice(1) : 'cal';
-    if (t === tab) return;
+    const t=hashRoute(),special=['#progress','#inbox'].includes(location.hash);
+    if(t===tab&&!special)return;
+    if(location.hash==='#progress')calTaskView='progress';
     tab = t;
     if (t === 'review') reviewWeek = null;
     render();
-    window.scrollTo(0, 0);
+    window.scrollTo(0, 0);hashScroll();
   }
   window.addEventListener('popstate', syncFromHash);
   window.addEventListener('hashchange', syncFromHash);
@@ -2434,6 +2487,19 @@
         state.operations.journey=old.filter(r=>r.id!==id);
         if(!save()){state.operations.journey=old;return;}
         closeDlg();render();return;
+      }
+      case 'cal-task-view': {
+        if(!['tasks','progress'].includes(el.dataset.v))return;
+        calTaskView=el.dataset.v;render();$('#calendar-task-list')?.scrollIntoView({block:'nearest'});return;
+      }
+      case 'deadline-step':
+      case 'deadline-complete': {
+        const ev=findEv(id);if(localLoadError||!isDeadline(ev))return;
+        const prev=ev.deadline;let next={...prev,steps:prev.steps.map(x=>({...x}))};
+        if(el.dataset.act==='deadline-step'){
+          const step=next.steps.find(x=>x.id===el.dataset.step);if(!step)return;step.done=!step.done;next.done=false;
+        }else{if(next.steps.length)return;next.done=!next.done;}
+        ev.deadline=next;if(!save()){ev.deadline=prev;return;}render();return;
       }
       case 'ev-add': openEvent(null, el.dataset.d || calSel); return;
       case 'ev-edit': openEvent(id); return;
@@ -2855,6 +2921,7 @@
       if (sync.on) queueSync();
       return;
     }
+    if (el.name==='isDeadline'&&el.form?.dataset.form==='event'){updateDeadlineFields(el.form);return;}
     if (el.name === 'hasTime') { const ti = el.form.elements.time; ti.hidden = !el.checked; if (el.checked && !ti.value) ti.value = '09:00'; return; }
     if (el.dataset.calColor !== undefined) {
       const i = Number(el.dataset.calColor);
@@ -3121,17 +3188,28 @@
       closeDlg();render();toast('🌱 나만의 순간을 남겼어요.');return;
     }
     if (kind === 'event') {
-      const title = val('title'), start = val('start');
-      let end = val('end');
-      if (!title || !start) { toast('제목과 시작일을 적어 주세요'); return; }
-      if (end && end < start) { toast('끝나는 날이 시작일보다 빨라요'); return; }
+      if(localLoadError)return;
+      const title = val('title'), start = val('start'), on=!!f.elements.isDeadline?.checked;
+      let end = on?'':val('end');
+      if (!title || !validJourneyDate(start)) { toast('제목과 날짜를 적어 주세요'); return; }
+      if (end && (!validJourneyDate(end)||end < start)) { toast('끝나는 날을 확인해 주세요'); return; }
       if (end === start) end = '';
-      const rec = { title, start, end, time: end || !f.elements.hasTime?.checked ? '' : val('time'), color: Number(val('color')) || 0, personal: !!f.elements.personal?.checked, reminder: REMINDER_OPTIONS.includes(Number(val('reminder')))?Number(val('reminder')):10, shape: val('shape') === 'fill' ? 'fill' : 'arrow' };
-      if (f.dataset.id && findEv(f.dataset.id)) Object.assign(findEv(f.dataset.id), rec);
-      else state.events.push({ id: uid(), ...rec, created: today() });
-      state.calView.hiddenColors = state.calView.hiddenColors.filter((x) => x !== rec.color); // 숨긴 색으로 넣으면 다시 보이게
+      const previous=f.dataset.id?findEv(f.dataset.id):null;
+      let deadline=previous?.deadline;
+      if(on){
+        const titles=val('deadlineSteps').split(/\r?\n/).map(x=>x.trim()).filter(Boolean);
+        if(titles.length>12||titles.some(x=>x.length>100)||new Set(titles).size!==titles.length){toast('단계는 서로 다른 이름으로 최대 12개, 한 줄에 100자까지 적어 주세요.');return;}
+        const old=deadline?.steps||[];
+        const steps=titles.map(text=>old.find(x=>x.text===text)||{id:uid(),text,done:false});
+        deadline={active:true,steps,done:!steps.length&&!old.length&&deadline?.done===true};
+      }else if(deadline)deadline={...deadline,active:false};
+      const rec = { title, start, end, time: end || !f.elements.hasTime?.checked ? '' : val('time'), color: Number(val('color')) || 0, personal: !!f.elements.personal?.checked, reminder: REMINDER_OPTIONS.includes(Number(val('reminder')))?Number(val('reminder')):10, shape: val('shape') === 'fill' ? 'fill' : 'arrow',...(deadline?{deadline}:{}) };
+      const oldEvents=state.events,oldColors=state.calView.hiddenColors;
+      state.events=previous?oldEvents.map(x=>x.id===previous.id?{...x,...rec}:x):oldEvents.concat({id:uid(),...rec,created:today()});
+      state.calView.hiddenColors = oldColors.filter(x=>x!==rec.color);
+      if(!save()){state.events=oldEvents;state.calView.hiddenColors=oldColors;return;}
       calMonth = monthKey(start); calSel = start;
-      closeDlg(); save(); render();
+      closeDlg(); render();
       return;
     }
     if (kind === 'exp') {
@@ -3248,6 +3326,7 @@
   rollPeriods();
   save();
   render();
+  hashScroll();
   checkUpdate();
   if (syncReady()) pullAssistantInbox();
   setTimeout(checkReminders,1000);

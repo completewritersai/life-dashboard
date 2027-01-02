@@ -843,3 +843,31 @@ input[type=date]::-webkit-date-and-time-value, input[type=time]::-webkit-date-an
 .stats-list b { white-space:nowrap; flex:none; }
 .life-stats .stat b { overflow-wrap:anywhere; }
 .stats-empty { margin:10px 0 4px; }
+
+/* D-day 마감일 · 기존 달력과 할 일 안에만 표시 */
+.ev-dates.single { grid-template-columns: minmax(0,1fr); }
+.deadline-chip { font-weight: 750; box-shadow: inset 2px 0 var(--ln); }
+.cal-task-tabs { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:6px; margin:0 0 14px; }
+.cal-task-tabs .btn { justify-content:center; width:100%; }
+.deadline-list { display:grid; gap:10px; }
+.deadline-card { background:var(--card); border:1px solid var(--line); border-radius:13px; padding:12px; min-width:0; }
+.deadline-badge { font-size:13px; font-weight:750; color:var(--accent); background:var(--accent-soft); border-radius:8px; padding:4px 8px; }
+.deadline-badge.urgent { color:var(--due); background:var(--due-soft); }
+.deadline-badge.done { color:var(--good); background:var(--good-soft); }
+.deadline-title { display:flex; align-items:center; justify-content:space-between; gap:8px; margin:8px 0; }
+.deadline-title b { min-width:0; overflow-wrap:anywhere; font-size:16px; }
+.deadline-title button { flex:none; }
+.deadline-progress { margin:5px 0; font-size:12px; color:var(--muted); }
+.deadline-progress b { color:var(--ink); }
+.deadline-bar { appearance:none; display:block; width:100%; height:7px; border:0; border-radius:6px; overflow:hidden; background:var(--soft); color:var(--good); margin:8px 0 10px; }
+.deadline-bar::-webkit-progress-bar { background:var(--soft); }
+.deadline-bar::-webkit-progress-value { background:var(--good); border-radius:6px; }
+.deadline-bar::-moz-progress-bar { background:var(--good); }
+.deadline-steps { display:grid; gap:3px; margin-top:6px; }
+.deadline-step { display:flex; align-items:center; text-align:left; gap:9px; color:var(--ink); padding:6px 0; min-height:39px; border:0; border-bottom:1px solid var(--line); background:transparent; font:inherit; cursor:pointer; overflow-wrap:anywhere; }
+.deadline-step:last-child { border-bottom:0; }
+.deadline-step.done { color:var(--muted); }
+.deadline-check { width:23px; height:23px; border-radius:50%; border:1px solid var(--line); display:grid; place-items:center; flex:none; font-size:11px; font-weight:700; }
+.deadline-step.done .deadline-check { color:var(--good); background:var(--good-soft); border-color:var(--good); }
+.deadline-finished summary { color:var(--muted); cursor:pointer; padding:9px 0; }
+.deadline-finished .deadline-card { margin-top:8px; }
