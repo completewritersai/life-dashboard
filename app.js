@@ -154,11 +154,16 @@
   const validDeadline = x => plainRecord(x) && typeof x.active==='boolean' && typeof x.done==='boolean' &&
     Array.isArray(x.steps) && x.steps.length<=12 && x.steps.every(y=>validRecordId(y)&&typeof y.id==='string'&&typeof y.text==='string'&&!!y.text.trim()&&y.text.length<=100&&typeof y.done==='boolean') &&
     new Set(x.steps.map(y=>y.id)).size===x.steps.length;
+  const REPEAT_LABELS={daily:'매일',weekly:'매주',fortnightly:'2주마다',monthly:'매월',yearly:'매년'};
+  const validRepeat=(r,start)=>plainRecord(r)&&Object.hasOwn(REPEAT_LABELS,r.freq)&&validJourneyDate(start)&&
+    typeof r.until==='string'&&(!r.until||(validJourneyDate(r.until)&&r.until>=start))&&
+    Array.isArray(r.except)&&r.except.every(validJourneyDate)&&new Set(r.except).size===r.except.length;
   function validateMainRecord(d) {
     if(d.operations?.focusExtra!==undefined&&(!plainRecord(d.operations.focusExtra)||Object.values(d.operations.focusExtra).some(x=>!Array.isArray(x)||x.length>2||x.some(id=>typeof id!=='string'))))return false;
     if(!plainRecord(d)||!Array.isArray(d.tasks)||!d.tasks.every(validRecordId))return false;
     if(d.calendarImportReceipts!==undefined&&(!Array.isArray(d.calendarImportReceipts)||d.calendarImportReceipts.some(x=>typeof x!=='string'||!/^[-A-Za-z0-9_]{1,60}$/.test(x))||new Set(d.calendarImportReceipts).size!==d.calendarImportReceipts.length))return false;
     for(const k of ['events','experiments','cats','serials','parked','reviews'])if(k in d&&(!Array.isArray(d[k])||!d[k].every(validRecordId)))return false;
+    if(d.events?.some(e=>e.repeat!=null&&(!validRepeat(e.repeat,e.start)||e.deadline?.active||!!(e.end&&e.end!==e.start))))return false;
     if(d.events?.some(e=>e.deadline!==undefined&&(!validDeadline(e.deadline)||(e.deadline.active&&(!validJourneyDate(e.start)||!!(e.end&&e.end!==e.start))))))return false;
     if(d.events?.some(e=>typeof e.start!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(e.start)))return false;
     if(d.serials?.some(w=>'eps' in w&&(!Array.isArray(w.eps)||!w.eps.every(validRecordId))))return false;
@@ -926,31 +931,8 @@
     </div><button class="btn sm ghost" data-act="open-legacy">기존 오늘 화면의 상세 관리</button></section></div>`;
   }
 
-  /* ---------- 기본 알림: 앱을 열어 놓은 동안 + 네이티브 캘린더 파일 ---------- */
-  const REMINDER_OPTIONS=[-1,0,10,30,60];
-  const reminderOf=e => REMINDER_OPTIONS.includes(e.reminder)?e.reminder:10;
+  /* ---------- 일정 파일 내보내기 (알림 없음) ---------- */
   const eventAt=e=>e.time&&validDate(e.start)?new Date(e.start+'T'+e.time+':00'):null;
-  function nearEvents(now=new Date()){
-    return state.events.filter(e=>{const at=eventAt(e),mins=reminderOf(e); return at&&mins>=0&&at.getTime()+60000>=now.getTime()&&at.getTime()-now.getTime()<=mins*60000;}).sort((a,b)=>eventAt(a)-eventAt(b));
-  }
-  function reminderPanel(showDeadlines=true){
-    const upcoming=nearEvents(), deadlines=showDeadlines?state.tasks.filter(x=>!x.done&&x.due&&x.due<=today()):[];
-    return upcoming.length||deadlines.length?`<section class="card remind-card"><div class="card-head"><h2>🔔 확인할 알림</h2><span class="muted small">앱 내 알림</span></div>
-      ${upcoming.slice(0,3).map(e=>`<p class="ops-line">${esc(e.time)} · ${esc(e.title)}</p>`).join('')}
-      ${deadlines.length?`<p class="ops-line">오늘까지 마감 ${deadlines.length}개 <button class="btn sm ghost" data-act="go-calendar-today">오늘 할 일</button></p>`:''}</section>`:'';
-  }
-  const ALERT_KEY='life-dashboard-alerted-v1';
-  function checkReminders(){
-    if(document.visibilityState!=='visible')return;
-    let cache={}; try{cache=JSON.parse(localStorage.getItem(ALERT_KEY)||'{}')||{}}catch{}
-    const due=nearEvents().filter(e=>!cache[e.id+'|'+e.start+'|'+e.time+'|'+reminderOf(e)]);
-    if(!due.length)return;
-    for(const e of due)cache[e.id+'|'+e.start+'|'+e.time+'|'+reminderOf(e)]=today();
-    cache=Object.fromEntries(Object.entries(cache).filter(([,d])=>d>=addDays(today(),-7)));
-    try{localStorage.setItem(ALERT_KEY,JSON.stringify(cache))}catch{}
-    toast('🔔 '+due[0].title+' · '+due[0].time+(due.length>1?' 외 '+(due.length-1)+'개':''));
-    if(!$('#dlg').open&&!document.activeElement?.matches('input,textarea,select'))render();
-  }
   const icsEscape=v=>String(v??'').replace(/\\/g,'\\\\').replace(/\r?\n/g,'\\n').replace(/;/g,'\\;').replace(/,/g,'\\,');
   const icsDate=d=>d.replace(/-/g,'');
   const icsStamp=d=>d.toISOString().replace(/[-:]/g,'').replace(/\.\d{3}Z/,'Z');
@@ -959,16 +941,20 @@
     const at=eventAt(e), lines=['BEGIN:VCALENDAR','VERSION:2.0','PRODID:-//Life Dashboard//Operations//KO','CALSCALE:GREGORIAN','BEGIN:VEVENT','UID:'+icsEscape(e.id)+'@life-dashboard','DTSTAMP:'+icsStamp(new Date()),'SUMMARY:'+icsEscape(e.title)];
     if(at&&!Number.isNaN(at.getTime())){
       lines.push('DTSTART:'+icsStamp(at));
-      const mins=reminderOf(e);
-      if(mins>=0)lines.push('BEGIN:VALARM','ACTION:DISPLAY','TRIGGER:'+(mins===0?'PT0M':'-PT'+mins+'M'),'DESCRIPTION:'+icsEscape(e.title),'END:VALARM');
+
     }else{
       lines.push('DTSTART;VALUE=DATE:'+icsDate(e.start),'DTEND;VALUE=DATE:'+icsDate(addDays(evEnd(e),1)));
+    }
+    if(e.repeat&&!e.seriesId){
+      const rule={daily:'DAILY',weekly:'WEEKLY',fortnightly:'WEEKLY;INTERVAL=2',monthly:'MONTHLY',yearly:'YEARLY'}[e.repeat.freq];
+      if(rule)lines.push('RRULE:FREQ='+rule+(e.repeat.until?';UNTIL='+icsDate(e.repeat.until)+(at?'T235959Z':''):''));
+      for(const day of e.repeat.except)lines.push(at?'EXDATE:'+icsStamp(new Date(day+'T'+e.time+':00')):'EXDATE;VALUE=DATE:'+icsDate(day));
     }
     lines.push('END:VEVENT','END:VCALENDAR','');
     // RFC 5545: UTF-8 줄을 75 octet 이하로 접되 문자를 자르지 않는다.
     const fold=line=>{let chunk='',size=0,out=[];for(const c of line){const n=new TextEncoder().encode(c).length;if(size+n>75){out.push(chunk);chunk=' ';size=1;}chunk+=c;size+=n;}out.push(chunk);return out.join('\r\n');};
     downloadBlob(lines.map(fold).join('\r\n'),'나의운영실-일정-'+e.start+'.ics','text/calendar;charset=utf-8');
-    toast('캘린더 파일을 받았어요. 아이폰 캘린더로 추가하고 알림을 확인하세요.');
+    toast('캘린더 파일을 받았어요. 필요하면 아이폰 캘린더에 추가하세요.');
   }
   // 첫 우선순위는 이전 버전과 동일한 키로 유지하고 두 개의 선택 슬롯을 더한다.
   function focusIds(day) {
@@ -1005,7 +991,7 @@
       </div>`;
     };
     const due = open.filter(x=>x.due && x.due<=t);
-    const events = state.events.filter(x=>x.start<=t && evEnd(x)>=t).sort(evSort);
+    const events = eventsInRange(t,t).sort(evSort);
     const recovery = Array.isArray(state.operations.recovery[t]) ? state.operations.recovery[t] : [];
     const week = state.vision.week.items.filter(Boolean);
     return `<section class="card ops-card">
@@ -1196,7 +1182,7 @@
   }
   function journeyCard() {
     const t=today();
-    const upcoming=state.events.filter(e=>e.personal===true&&evEnd(e)>=t&&e.start<=t).sort((a,b)=>a.start.localeCompare(b.start)||evSort(a,b));
+    const upcoming=eventsInRange(t,t).filter(e=>e.personal===true).sort((a,b)=>a.start.localeCompare(b.start)||evSort(a,b));
     const records=journeyList().filter(r=>r.date===t);
     return `<section class="card journey-card" id="journey"><div class="card-head"><h2>🌱 I Like</h2><details class="journey-info"><summary aria-label="기록 저장 및 백업 안내" title="기록 저장 및 백업 안내">ⓘ</summary><p class="journey-info-panel">기록은 기존 기기 기록과 백업에 포함돼요. 비서 동기화를 켠 경우 비공개 저장소에도 포함되니 민감한 내용은 생략해도 돼요.</p></details></div>
       <p class="hint">성과나 돈과 상관없이, 오직 나를 위한 시간. 하고 싶은 게 없으면 쉬어도 괜찮아요.</p>
@@ -1309,7 +1295,6 @@
       ${operationsTodayCard()}
       ${moodCard()}
       ${journeyCard()}
-      ${reminderPanel(false)}
       ${showOnboard ? `<section class="card accent">
         <div class="card-head"><h2>👋 처음 시작하기</h2><button class="icon-btn" data-act="dismiss-onboard" aria-label="닫기">✕</button></div>
         <p class="muted">두 가지만 하면 준비 끝이에요. 5분이면 돼요.</p>
@@ -1585,7 +1570,35 @@
   let calFilterOpen = false; // '표시' 설정을 펼친 상태
   let pullOpen = false;      // '다른 할 일에서 가져오기'를 펼친 상태 (다시 그려도 유지)
   document.addEventListener('toggle', (e) => { if (e.target.dataset?.keep === 'pull') pullOpen = e.target.open; }, true);
-  const findEv = (id) => state.events.find((x) => x.id === id);
+  function repeatsOn(e,d){
+    const r=e.repeat;
+    if(!r||d<e.start||(r.until&&d>r.until)||r.except.includes(d))return false;
+    const n=daysBetween(e.start,d);
+    if(r.freq==='daily')return true;
+    if(r.freq==='weekly'||r.freq==='fortnightly')return n%(r.freq==='weekly'?7:14)===0;
+    if(r.freq==='monthly')return e.start.slice(8)===d.slice(8);
+    if(r.freq==='yearly')return e.start.slice(5)===d.slice(5);
+    return false;
+  }
+  const repeatOccurrence=(e,d)=>({...e,id:'occ-'+e.id+'-'+d,start:d,end:'',seriesId:e.id,occurrenceDate:d});
+  function eventsInRange(from,to){
+    const out=[];
+    for(const e of state.events){
+      if(!e.repeat){if(e.start<=to&&evEnd(e)>=from)out.push(e);continue;}
+      for(let d=from>e.start?from:e.start;d<=to&&(!e.repeat.until||d<=e.repeat.until);d=addDays(d,1)){
+        if(repeatsOn(e,d))out.push(repeatOccurrence(e,d));
+      }
+    }
+    return out;
+  }
+  function findEv(id){
+    const stored=state.events.find(x=>x.id===id);if(stored)return stored;
+    const m=/^occ-(.+)-(\d{4}-\d{2}-\d{2})$/.exec(id||'');
+    if(!m||!validJourneyDate(m[2]))return undefined;
+    const series=state.events.find(x=>x.id===m[1]&&x.repeat);
+    return series&&repeatsOn(series,m[2])?repeatOccurrence(series,m[2]):undefined;
+  }
+  const skipOccurrence=(events,occ)=>events.map(x=>x.id===occ.seriesId?{...x,repeat:{...x.repeat,except:[...new Set([...x.repeat.except,occ.occurrenceDate])]}}:x);
   const isDeadline = e=>e?.deadline?.active===true;
   const evEnd = (e) => isDeadline(e)?e.start:(e.end && e.end > e.start ? e.end : e.start);
   const evc = (e) => Math.min(EV_COLORS.length - 1, Math.max(0, Number(e.color) || 0));
@@ -1599,7 +1612,7 @@
   // 한 주(월~일)를 한 줄로: 날짜 칸 위에 하루짜리 일정 칸, 그 아래에 여러 날 일정(화살표 또는 칸)을 겹쳐 그림
   function calWeek(ws, mk, t) {
     const days = weekDays(ws), we = days[6];
-    const evs = state.events.filter((e) => evVisible(e) && e.start <= we && evEnd(e) >= ws);
+    const evs = eventsInRange(ws,we).filter(evVisible);
     // 하루짜리 칸과 여러 날 일정을 한 줄(레인)에 위에서부터 빈틈없이 채움: 여러 날 칸 → 하루짜리 → 화살표 순으로 자리를 잡음
     const span = (e) => [Math.max(0, daysBetween(ws, e.start)), Math.min(6, daysBetween(ws, evEnd(e)))];
     const byLen = (a, b) => a.start.localeCompare(b.start) || evEnd(b).localeCompare(evEnd(a));
@@ -1725,9 +1738,19 @@
     form.querySelector('[data-event-shape]').hidden=on;
     form.querySelector('[data-event-start-label]').textContent=on?'마감일':'시작';
     form.querySelector('.ev-dates').classList.toggle('single',on);
+    updateRepeatFields(form);
+  }
+  function updateRepeatFields(form){
+    const single=!form.elements.end.value||form.elements.end.value===form.elements.start.value;
+    const show=!form.elements.isDeadline.checked&&single&&!form.dataset.occurrence;
+    form.querySelector('[data-repeat-fields]').hidden=!show;
+    form.querySelector('[data-repeat-until]').hidden=!show||!form.elements.repeatFreq.value;
+    form.elements.repeatUntil.disabled=!show||!form.elements.repeatFreq.value;
+    form.elements.repeatUntil.min=form.elements.start.value;
+    if(!show)form.elements.repeatFreq.value='';
   }
   const evMeta = (e) => isDeadline(e)?`${deadlineLabel(e)} · ${deadlineInfo(e).steps.length?deadlineInfo(e).checked+'/'+deadlineInfo(e).steps.length+' 단계':deadlineInfo(e).done?'완료':'마감일'}`: (evEnd(e) > e.start ? `${shortDate(e.start)} ~ ${shortDate(evEnd(e))} · ${daysBetween(e.start, evEnd(e)) + 1}일` : (e.time || '하루 종일'));
-  const evRow = (e) => `<button type="button" class="ev-row" data-act="ev-edit" data-id="${e.id}"><i class="ev-dot c${evc(e)}"></i><span class="grow"><b>${e.personal===true?'♡ ':''}${esc(e.title)}</b><small class="muted">${evMeta(e)}${e.personal===true?' · 나만의 시간':''}${colorName(evc(e)) ? ` · ${esc(colorName(evc(e)))}` : ''}</small></span><span class="muted">›</span></button>`;
+  const evRow = (e) => `<button type="button" class="ev-row" data-act="ev-edit" data-id="${esc(e.id)}"><i class="ev-dot c${evc(e)}"></i><span class="grow"><b>${e.personal===true?'♡ ':''}${esc(e.title)}</b><small class="muted">${evMeta(e)}${e.repeat?' · ↻ '+REPEAT_LABELS[e.repeat.freq]:''}${e.personal===true?' · 나만의 시간':''}${colorName(evc(e)) ? ` · ${esc(colorName(evc(e)))}` : ''}</small></span><span class="muted">›</span></button>`;
 
   /* ---------- 사용자 확인 후 비공개 일정 배치 추가 (기존 기록과 병합) ---------- */
   const CALENDAR_IMPORT_FILE='data/calendar-import.json';
@@ -1751,7 +1774,7 @@
   function calendarImportPlan(batch){
     const known=state.events.slice(),rows=[];
     for(const e of batch.events){
-      const duplicate=known.some(x=>x.id===e.id||(x.start===e.start&&normEventTitle(x.title)===normEventTitle(e.title)&&(!x.time||!e.time||x.time===e.time)));
+      const duplicate=known.some(x=>x.id===e.id||((x.repeat?repeatsOn(x,e.start):x.start===e.start)&&normEventTitle(x.title)===normEventTitle(e.title)&&(!x.time||!e.time||x.time===e.time)));
       rows.push({e,duplicate});if(!duplicate)known.push(e);
     }
     return rows;
@@ -1810,7 +1833,7 @@
     const last = ymd(new Date(y, m, 0));
     const weeks = [];
     for (let ws = weekStart(`${calMonth}-01`); ws <= last; ws = addDays(ws, 7)) weeks.push(ws);
-    const day = state.events.filter((e) => evVisible(e) && e.start <= calSel && evEnd(e) >= calSel).sort(evSort);
+    const day = eventsInRange(calSel,calSel).filter(evVisible).sort(evSort);
     const hol = holOf(calSel);
     // 고른 날의 할 일 = 그날로 넣은 일 + 마감이 그날인 일 + 그날 끝낸 일
     const inDay = (x) => x.day === calSel || x.due === calSel || focusIds(calSel).includes(x.id);
@@ -1827,7 +1850,6 @@
       ${isStandalone() && isEmptyState() ? `<section class="card accent"><h2>사파리에서 쓰던 기록이 안 보이나요?</h2>
         <p class="muted" style="margin-top:4px">아이폰은 홈 화면 앱과 사파리가 기록을 따로 저장해요. 지워진 게 아니에요. 사파리에서 <b>설정 → 📋 기록 복사하기</b>를 누른 뒤, 여기서 붙여넣으면 옮겨져요.</p>
         <button class="btn primary sm" style="margin-top:8px" data-act="go-transfer">옮기는 방법 보기</button></section>` : ''}
-      ${reminderPanel()}
       <div class="cal-head">
         <button class="btn sm ghost" data-act="cal-prev" aria-label="이전 달">‹</button>
         <h2>${y}년 ${m}월</h2>
@@ -1885,9 +1907,12 @@
   // 일정 추가·고치기 창
   function openEvent(id, d, personal=false) {
     const e = (id && findEv(id)) || { title: '', start: d, end: '', time: '', color: personal?5:0, shape: 'arrow', personal, ...(personal?{reminder:-1}:{}) };
+    if(id&&!findEv(id))return;
     const dlg = $('#dlg');
-    dlg.innerHTML = `<form class="dlg" data-form="event" data-id="${id || ''}">
-      <h2>${id ? '일정 고치기' : personal?'♡ 나만의 시간 잡기':'📅 일정 추가'}</h2>
+    const occ=!!e.seriesId,series=!!e.repeat&&!occ;
+    dlg.innerHTML = `<form class="dlg" data-form="event" data-id="${esc(id || '')}" data-occurrence="${occ?'1':''}">
+      <h2>${occ?'이 일정만 고치기':series?'반복 일정 전체 고치기':id?'일정 고치기':personal?'♡ 나만의 시간 잡기':'📅 일정 추가'}</h2>
+      ${occ?`<button type="button" data-act="ev-edit" data-id="${esc(e.seriesId)}" class="btn sm">↻ 반복 일정 전체 수정</button>`:series?'<p class="hint">전체 반복 일정에 적용돼요. 이미 따로 수정하거나 삭제한 날짜는 유지해요.</p>':''}
       <label class="field"><span>제목</span><input name="title" value="${esc(e.title)}" placeholder="${personal?'예: 좋아하는 카페에서 책 읽기':'예: 대본 수정'}" autocomplete="off" required></label>
       <label class="fl"><input type="checkbox" name="personal" ${e.personal===true?'checked':''}><span>♡ 나만을 위한 시간 (업무 할 일과 별개)</span></label>
       <label class="fl"><input type="checkbox" name="isDeadline" ${isDeadline(e)?'checked':''}><span>D-day · 마감일로 등록</span></label>
@@ -1904,16 +1929,19 @@
         <label class="fl"><input type="checkbox" name="hasTime" ${e.time ? 'checked' : ''}><span>시간 정하기 <small class="muted">(하루짜리만)</small></span></label>
         <input type="time" name="time" value="${esc(e.time || '09:00')}" ${e.time ? '' : 'hidden'} aria-label="시간">
       </div>
-      <label class="field"><span>알림 · 시간 있는 일정</span><select name="reminder">${REMINDER_OPTIONS.map(n=>`<option value="${n}" ${reminderOf(e)===n?'selected':''}>${n<0?'없음':n===0?'일정 시간에':n+'분 전'}</option>`).join('')}</select></label>
-      <p class="hint">앱을 열어 둔 동안 알림을 표시해요. 앱을 닫아도 알림이 필요하면 저장 후 캘린더 파일을 받아 아이폰 캘린더에 추가하세요.</p>
+      <div data-repeat-fields ${occ||isDeadline(e)||evEnd(e)>e.start?'hidden':''}>
+        <label class="field"><span>반복</span><select name="repeatFreq"><option value="">없음</option>${Object.entries(REPEAT_LABELS).map(([k,l])=>`<option value="${k}" ${series&&e.repeat.freq===k?'selected':''}>${l}</option>`).join('')}</select></label>
+        <label class="field" data-repeat-until ${series?'':'hidden'}><span>반복 종료일 (선택)</span><input type="date" name="repeatUntil" min="${esc(e.start)}" value="${esc(series?e.repeat.until:'')}"><small class="muted">비워 두면 계속 반복 · 매월/매년은 해당 날짜가 있는 달에만 표시</small></label>
+      </div>
       ${id?`<button type="button" data-act="event-ics" data-id="${esc(id)}" class="btn sm">📅 저장된 일정 캘린더 파일 받기</button>`:''}
       <div class="field"><span>색</span><div class="swatches">${EV_COLORS.map((n, i) => `<label class="sw"><input type="radio" name="color" value="${i}" ${evc(e) === i ? 'checked' : ''}><span class="c${i}" title="${esc(colorName(i) || n)}"></span></label>`).join('')}</div></div>
       <div class="field" data-event-shape ${isDeadline(e)?'hidden':''}><span>여러 날일 때 모양</span><div class="chips">${[['arrow', '↔ 화살표'], ['fill', '▬ 칸']].map(([v, l]) => `<label class="chip-radio"><input type="radio" name="shape" value="${v}" ${(e.shape === 'fill' ? 'fill' : 'arrow') === v ? 'checked' : ''}><span>${l}</span></label>`).join('')}</div></div>
       <div class="row end">
-        ${id ? `<button type="button" class="btn ghost danger" data-act="ev-del" data-id="${id}" style="margin-right:auto">삭제</button>` : ''}
+        ${id ? `<button type="button" class="btn ghost danger" data-act="ev-del" data-id="${esc(id)}" style="margin-right:auto">${occ?'이 일정만 삭제':series?'반복 전체 삭제':'삭제'}</button>` : ''}
         <button type="button" class="btn ghost" data-close>취소</button><button class="btn primary">저장</button>
       </div>
     </form>`;
+    updateRepeatFields(dlg.querySelector('form'));
     openDlg(dlg);
     if (!id) dlg.querySelector('[name=title]').focus(); // 누른 순간에 커서를 넣어야 아이폰에서 키보드가 뜸
   }
@@ -2635,7 +2663,8 @@
         // 창이 하나뿐이라 확인창 대신 버튼을 한 번 더 누르게 함
         if (el.dataset.armed !== '1') { el.dataset.armed = '1'; el.textContent = '한 번 더 누르면 지워져요'; return; }
         const oe=state.events,ot=state.tasks;
-        state.events=oe.filter(x=>x.id!==id);state.tasks=detachMissingDeadlineRefs(ot,id,[]);
+        const ev=findEv(id);if(!ev)return;
+        state.events=ev.seriesId?skipOccurrence(oe,ev):oe.filter(x=>x.id!==id);state.tasks=detachMissingDeadlineRefs(ot,id,[]);
         if(!save()){state.events=oe;state.tasks=ot;return;}
         closeDlg();render();return;
       }
@@ -3055,6 +3084,7 @@
       return;
     }
     if (el.name==='isDeadline'&&el.form?.dataset.form==='event'){updateDeadlineFields(el.form);return;}
+    if (['repeatFreq','start','end'].includes(el.name)&&el.form?.dataset.form==='event'){updateRepeatFields(el.form);return;}
     if (el.name === 'hasTime') { const ti = el.form.elements.time; ti.hidden = !el.checked; if (el.checked && !ti.value) ti.value = '09:00'; return; }
     if (el.dataset.calColor !== undefined) {
       const i = Number(el.dataset.calColor);
@@ -3336,10 +3366,15 @@
         const steps=titles.map(text=>old.find(x=>x.text===text)||{id:uid(),text,done:false});
         deadline={active:true,steps,done:!steps.length&&!old.length&&deadline?.done===true};
       }else if(deadline)deadline={...deadline,active:false};
-      const rec = { title, start, end, time: end || !f.elements.hasTime?.checked ? '' : val('time'), color: Number(val('color')) || 0, personal: !!f.elements.personal?.checked, reminder: REMINDER_OPTIONS.includes(Number(val('reminder')))?Number(val('reminder')):10, shape: val('shape') === 'fill' ? 'fill' : 'arrow',...(deadline?{deadline}:{}) };
+      const freq=on||end||previous?.seriesId?'':val('repeatFreq'),until=val('repeatUntil');
+      const repeat=freq?{freq,until,except:previous?.repeat?.except||[]}:null;
+      if(repeat&&!validRepeat(repeat,start)){toast('반복 종료일을 확인해 주세요.');return;}
+      const rec = { title, start, end, time: end || !f.elements.hasTime?.checked ? '' : val('time'), color: Number(val('color')) || 0, personal: !!f.elements.personal?.checked, reminder:-1, shape: val('shape') === 'fill' ? 'fill' : 'arrow',...(deadline?{deadline}:{}) };
+      if(repeat||previous?.repeat&&!previous.seriesId)rec.repeat=repeat;
       const oldEvents=state.events,oldColors=state.calView.hiddenColors,oldTasks=state.tasks;
       if(previous&&deadline)state.tasks=detachMissingDeadlineRefs(oldTasks,previous.id,deadline.steps);
-      state.events=previous?oldEvents.map(x=>x.id===previous.id?{...x,...rec}:x):oldEvents.concat({id:uid(),...rec,created:today()});
+      state.events=previous?.seriesId?skipOccurrence(oldEvents,previous).concat({id:uid(),...rec,created:today()}):
+        previous?oldEvents.map(x=>x.id===previous.id?{...x,...rec}:x):oldEvents.concat({id:uid(),...rec,created:today()});
       state.calView.hiddenColors = oldColors.filter(x=>x!==rec.color);
       if(!save()){state.events=oldEvents;state.calView.hiddenColors=oldColors;state.tasks=oldTasks;return;}
       calMonth = monthKey(start); calSel = start;
@@ -3463,9 +3498,6 @@
   hashScroll();
   checkUpdate();
   if (syncReady()) pullAssistantInbox();
-  setTimeout(checkReminders,1000);
-  setInterval(checkReminders,30000);
-  document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible')checkReminders();});
 
   // 탭을 켜둔 채 날짜·시간이 바뀌면 화면 갱신 (2~5시 알림 포함)
   let lastDay=today(), lastStamp = lastDay + new Date().getHours();

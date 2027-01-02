@@ -10,22 +10,21 @@ with sync_playwright() as p:
  page.goto(os.environ.get('TEST_BASE_URL','http://127.0.0.1:8765/'))
  expect(page.locator('.cal')).to_be_visible()
  assert page.locator('.tabs button').count()==4
- # Add a real timed test event with ten-minute reminder, then export .ics.
+ # Add a timed test event without alarms, then export .ics.
  page.locator('[data-act=ev-add]').click()
  page.locator('input[name=title]').fill('테스트 일정')
  page.locator('input[name=hasTime]').check()
  time=(now+datetime.timedelta(minutes=5)).strftime('%H:%M')
  page.locator('input[name=time]').fill(time)
- page.locator('select[name=reminder]').select_option('10')
+ expect(page.locator('select[name=reminder]')).to_have_count(0)
  page.locator('form[data-form=event] button[type=submit], form[data-form=event] button.btn.primary').click()
- expect(page.locator('.remind-card')).to_contain_text('테스트 일정')
  page.clock.fast_forward(31000)
- expect(page.locator('#toast')).to_contain_text('테스트 일정')
+ expect(page.locator('.remind-card')).to_have_count(0)
  page.locator('.ev-row').filter(has_text='테스트 일정').click()
  with page.expect_download() as download:
   page.get_by_role('button',name='저장된 일정 캘린더 파일 받기',exact=False).click()
  content=open(download.value.path(),'r',encoding='utf8').read()
- assert 'BEGIN:VALARM' in content and 'TRIGGER:-PT10M' in content and 'SUMMARY:테스트 일정' in content
+ assert 'BEGIN:VALARM' not in content and 'TRIGGER:' not in content and 'SUMMARY:테스트 일정' in content
  page.get_by_role('button',name='취소',exact=True).click()
  # Finance: transaction amounts, plan and balances, no details in regular state
  page.locator('.tabs button[data-tab=money]').click()
@@ -95,5 +94,5 @@ with sync_playwright() as p:
  for lab in ['주간 리뷰','비전·목표','성장 실험','설정·백업']:
   expect(page.get_by_role('button',name=lab,exact=False)).to_be_visible()
  assert not errors, errors
- print('PASS: calendar default, alert display, alarm ICS, finance entry edit and calculations, plan, debt balances, separate local-only data, backup, navigation.')
+ print('PASS: calendar default, no alerts, alarm-free ICS, finance entry edit and calculations, plan, debt balances, separate local-only data, backup, navigation.')
  b.close()
