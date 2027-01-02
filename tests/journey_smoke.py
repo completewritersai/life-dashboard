@@ -16,7 +16,7 @@ with sync_playwright() as p:
  page.locator('#journey [data-act=journey-plan]').click()
  form=page.locator('form[data-form=event]')
  expect(form.locator('[name=personal]')).to_be_checked()
- expect(form.locator('[name=reminder]')).to_have_value('-1')
+ expect(form.locator('[name=reminder]')).to_have_count(0)
  form.locator('[name=title]').fill('나만의 독서')
  form.locator('[name=hasTime]').check()
  form.locator('[name=time]').fill('15:00')
