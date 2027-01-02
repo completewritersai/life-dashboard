@@ -871,3 +871,5 @@ input[type=date]::-webkit-date-and-time-value, input[type=time]::-webkit-date-an
 .deadline-step.done .deadline-check { color:var(--good); background:var(--good-soft); border-color:var(--good); }
 .deadline-finished summary { color:var(--muted); cursor:pointer; padding:9px 0; }
 .deadline-finished .deadline-card { margin-top:8px; }
+.stats-like-history { border-top:1px solid var(--line); margin-top:12px; padding-top:12px; }
+.stats-like-history h3 { font-size:14px; margin-bottom:8px; }

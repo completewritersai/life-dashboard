@@ -1085,7 +1085,7 @@
     ${records.length?`<section class="card"><div class="card-head"><h2>기분과 이유</h2></div>${[...records].reverse().map(day=>{const r=state.operations.mood[day];return `<button class="mood-history" data-act="mood-edit" data-d="${day}"><span class="muted small">${shortDate(day)}</span><b>${'★'.repeat(r.score)}${'☆'.repeat(5-r.score)} <span class="muted small">${MOOD_LABELS[r.score-1]}</span></b>${r.note?`<span class="mood-note">${esc(r.note)}</span>`:''}</button>`;}).join('')}</section>`:''}</div>`;
   }
   /* ---------- 내 일상의 통계: 이미 기록한 내용만 기기에서 집계 ---------- */
-  let statsPeriod='week', statsAnchor=null;
+  let statsPeriod='week', statsAnchor=null, statsLikesOpen=false;
   function statsBounds(){
     const t=today(), a=statsAnchor&&statsAnchor<=t?statsAnchor:t;
     const start=statsPeriod==='week'?weekStart(a):monthKey(a)+'-01';
@@ -1119,7 +1119,7 @@
     const avg=moods.length?(moods.reduce((n,[,r])=>n+r.score,0)/moods.length).toFixed(1):'—';
     const recoveryDays=days.filter(d=>Array.isArray(state.operations.recovery[d])&&HEALTH_ITEMS.some(([k])=>state.operations.recovery[d].includes(k)));
     const recover=HEALTH_ITEMS.map(([key,label])=>[key,label,recoveryDays.filter(d=>state.operations.recovery[d].includes(key)).length]);
-    const likes=state.operations.journey.filter(r=>inPeriod(r.date));
+    const likes=journeyList().filter(r=>inPeriod(r.date));
     const likeTime=likes.filter(r=>Number.isInteger(r.minutes)&&r.minutes>0);
     const likeMinutes=likeTime.reduce((n,r)=>n+r.minutes,0);
     const activities=statsGroup(likes,r=>r.action.trim()).slice(0,3);
@@ -1147,9 +1147,10 @@
         ${recover.map(([k,l,n])=>`<div class="stats-health-row"><span>${l}</span><div class="stats-track" aria-hidden="true"><i style="width:${days.length?100*n/days.length:0}%"></i></div><b data-stat="recovery-${k}">${n}일</b></div>`).join('')}
         <p class="hint">회복 시간을 확보했다고 체크한 날만 표시해요. 실제 수면 시간이나 운동량은 추정하지 않아요.</p>
       </section>
-      <section class="card stats-card stats-likes"><div class="card-head"><h2>🌱 I Like · 나만의 시간</h2><button class="btn sm ghost" data-act="stats-likes">기록 보기 ›</button></div>
+      <section class="card stats-card stats-likes"><div class="card-head"><h2>🌱 I Like · 나만의 시간</h2><button class="btn sm ghost" data-act="stats-likes" aria-expanded="${statsLikesOpen}" aria-controls="stats-like-history">${statsLikesOpen?'접기':'기록 보기 ›'}</button></div>
         <div class="grid2"><div class="stat"><b data-stat="like-count">${likes.length}번</b><span>기록한 순간</span></div><div class="stat"><b data-stat="like-time">${likeTime.length?statsDuration(likeMinutes):'—'}</b><span>시간을 적은 ${likeTime.length}건</span></div></div>
         ${activities.length?`<div class="stats-list">${activities.map(([action,n])=>`<div><span>${journeyIcon(action)} ${esc(action)}</span><b>${n}번</b></div>`).join('')}</div>`:'<p class="muted small stats-empty">아직 기록한 순간이 없어요. 기록하지 않은 나만의 시간도 소중해요.</p>'}
+        ${statsLikesOpen?`<div id="stats-like-history" class="stats-like-history"><h3>선택 기간의 기록</h3>${likes.length?journeyTimeline(likes):'<p class="muted small">이 기간에는 기록이 없어요.</p>'}</div>`:''}
       </section>
       <section class="card stats-card stats-work"><div class="card-head"><h2>🧭 내 일의 흐름</h2><button class="btn sm ghost" data-act="stats-review">주간 리뷰 ›</button></div>
         <div class="grid2"><div class="stat"><b data-stat="work-done">${finished.length}개</b><span>끝낸 할 일</span></div><div class="stat"><b data-stat="focus-days">${focusDays.length}일</b><span>집중을 선택한 날</span></div></div>
@@ -1167,7 +1168,6 @@
   const journeyList = () => state.operations.journey.slice().reverse().sort((a,b)=>b.date.localeCompare(a.date));
   const journeyFind = id => state.operations.journey.find(r=>r.id===id);
   const journeyRow = r => `<button type="button" class="journey-row" data-act="journey-edit" data-id="${esc(r.id)}"><span class="journey-date">${r.date.slice(0,4)}년 ${esc(shortDate(r.date))}${r.minutes?' · '+r.minutes+'분':''}</span><strong>${esc(r.action)}</strong>${r.feeling?`<span class="journey-feeling">${esc(r.feeling)}</span>`:''}<span class="muted small">기록 열기 ›</span></button>`;
-  let journeyHistoryOpen = false;
   const journeyIcon = action => {
     if (/헬스|운동|요가|필라테스|스트레칭/.test(action)) return '🏋️';
     if (/산책|걷기/.test(action)) return '🌿';
@@ -1192,13 +1192,14 @@
   }
   function journeyCard() {
     const t=today();
-    const upcoming=state.events.filter(e=>e.personal===true&&evEnd(e)>=t&&e.start<=addDays(t,7)).sort((a,b)=>a.start.localeCompare(b.start)||evSort(a,b));
-    const records=journeyList();
+    const upcoming=state.events.filter(e=>e.personal===true&&evEnd(e)>=t&&e.start<=t).sort((a,b)=>a.start.localeCompare(b.start)||evSort(a,b));
+    const records=journeyList().filter(r=>r.date===t);
     return `<section class="card journey-card" id="journey"><div class="card-head"><h2>🌱 I Like</h2><details class="journey-info"><summary aria-label="기록 저장 및 백업 안내" title="기록 저장 및 백업 안내">ⓘ</summary><p class="journey-info-panel">기록은 기존 기기 기록과 백업에 포함돼요. 비서 동기화를 켠 경우 비공개 저장소에도 포함되니 민감한 내용은 생략해도 돼요.</p></details></div>
       <p class="hint">성과나 돈과 상관없이, 오직 나를 위한 시간. 하고 싶은 게 없으면 쉬어도 괜찮아요.</p>
-      ${upcoming.length?upcoming.slice(0,3).map(e=>`<p class="journey-upcoming">♡ ${esc(shortDate(e.start))}${e.time?' '+esc(e.time):''} · ${esc(e.title)}</p>`).join(''):'<p class="muted small">가까운 나만의 일정이 없어요. 마음이 끌릴 때 추가해도 돼요.</p>'}
+      ${upcoming.length?upcoming.slice(0,3).map(e=>`<p class="journey-upcoming">♡ ${esc(shortDate(e.start))}${e.time?' '+esc(e.time):''} · ${esc(e.title)}</p>`).join(''):'<p class="muted small">오늘 나만의 일정이 없어요. 마음이 끌릴 때 추가해도 돼요.</p>'}
       <div class="row journey-actions"><button class="btn sm" data-act="journey-plan" data-d="${t}">♡ 나만의 시간 잡기</button><button class="btn sm primary" data-act="journey-add" data-d="${t}">+ 경험 기록</button></div>
-      ${records.length?`<div class="journey-moments-head"><h3>마음에 남은 순간</h3>${records.length>3?`<button type="button" class="journey-history-toggle" data-act="journey-history-toggle" aria-expanded="${journeyHistoryOpen}" aria-controls="journey-moments-list">${journeyHistoryOpen?'접기':'전체 보기'} <span aria-hidden="true">${journeyHistoryOpen?'⌃':'›'}</span></button>`:''}</div><div id="journey-moments-list">${journeyTimeline(journeyHistoryOpen?records:records.slice(0,3))}</div>`:'<p class="hint">산책, 책, 새로운 음식, 아무것도 하지 않은 시간도 천천히 쌓아가요.</p>'}
+      <div class="journey-moments-head"><h3>오늘의 순간</h3><button type="button" class="journey-history-toggle" data-act="journey-open-stats">이전 기록 ›</button></div>
+      ${records.length?`<div id="journey-moments-list">${journeyTimeline(records)}</div>`:'<p class="hint">산책, 책, 새로운 음식, 아무것도 하지 않은 시간도 천천히 쌓아가요.</p>'}
 
     </section>`;
   }
@@ -1624,9 +1625,8 @@
     const dayBtns = days.map((d, i) => {
       const h = holOf(d);
       const due = state.calView.due ? state.tasks.filter((x) => !x.done && x.due === d).length : 0; // 마감이 이 날인 안 끝낸 할 일
-      const hasJourney=state.operations.journey.some(r=>r.date===d);
       const cls = ['cd', d.slice(0, 7) !== mk && 'out', (i === 6 || h) && 'red', d === t && 'today', d === calSel && 'sel'].filter(Boolean).join(' ');
-      return `<button type="button" class="${cls}" data-act="cal-day" data-d="${d}" style="grid-column:${i + 1};grid-row:1/-1" aria-label="${shortDate(d)}${h ? ' ' + esc(h) : ''}${due ? ` 마감 할 일 ${due}개` : ''}${hasJourney?' 나만의 순간 기록 있음':''}"><span class="cd-n">${Number(d.slice(8))}${hasJourney?'<span class="cd-journey" aria-hidden="true">♡</span>':''}</span>${h ? `<span class="cd-h">${esc(h)}</span>` : ''}${due ? `<i class="cd-dot ${d < t ? 'late' : ''}"></i>` : ''}</button>`;
+      return `<button type="button" class="${cls}" data-act="cal-day" data-d="${d}" style="grid-column:${i + 1};grid-row:1/-1" aria-label="${shortDate(d)}${h ? ' ' + esc(h) : ''}${due ? ` 마감 할 일 ${due}개` : ''}"><span class="cd-n">${Number(d.slice(8))}</span>${h ? `<span class="cd-h">${esc(h)}</span>` : ''}${due ? `<i class="cd-dot ${d < t ? 'late' : ''}"></i>` : ''}</button>`;
     }).join('');
     const items = placed.map(({ e, kind, c0, c1, L }) => (kind === 'chip'
       ? `<span class="cchip c${evc(e)} ${isDeadline(e)?'deadline-chip':''}" ${isDeadline(e)?'data-deadline-chip="'+esc(e.id)+'"':''} style="grid-column:${c0 + 1};grid-row:${2 + L}">${isDeadline(e)?'⚑ ':e.personal===true?'♡ ':''}${esc(e.title)}</span>`
@@ -1721,12 +1721,6 @@
         <div class="card-head"><h2>${shortDate(calSel)}${calSel === t ? ' · 오늘' : ''}</h2><button class="btn sm primary" data-act="ev-add" data-d="${calSel}">+ 일정 추가</button></div>
         ${hol ? `<p class="cal-hol">🎉 ${esc(hol)}</p>` : ''}
         ${day.length ? day.map(evRow).join('') : '<p class="muted small day-none">일정이 없어요</p>'}
-        ${moodCard(calSel,true)}
-        <div class="journey-day">
-          <div class="card-head"><h3>🌱 I Like · 나만의 시간</h3></div>
-          <div class="row journey-actions"><button class="btn sm" data-act="journey-plan" data-d="${calSel}">♡ 시간 잡기</button>${calSel<=t?`<button class="btn sm" data-act="journey-add" data-d="${calSel}">+ 경험 기록</button>`:''}</div>
-          ${journeyList().filter(r=>r.date===calSel).map(journeyRow).join('')}
-        </div>
         <div class="day-tasks" id="calendar-task-list">
           <div class="cal-task-tabs" role="group" aria-label="할 일 목록 보기">
             <button class="btn sm ${calTaskView==='tasks'?'primary':'ghost'}" aria-pressed="${calTaskView==='tasks'}" data-act="cal-task-view" data-v="tasks">할 일</button>
@@ -2128,9 +2122,8 @@
         }).join('')||'<p class="muted small">운영판에 기록하면 여기에 모여요.</p>'}
         <p class="hint">기록이 없는 날은 실패가 아니에요.</p>
       </section>
-      <section class="card journey-card"><div class="card-head"><h2>🌱 I Like · 이번 주 나만의 순간</h2></div>
-        <p class="hint">마음이 끌렸던 순간을 돌아봐요. 기록이 없어도 괜찮아요.</p>
-        ${journeyList().filter(r=>r.date>=ws&&r.date<=addDays(ws,6)).map(journeyRow).join('')}
+      <section class="card journey-card"><div class="card-head"><h2>🌱 I Like · 이번 주 나만의 순간</h2><button class="btn sm ghost" data-act="review-likes">통계 ›</button></div>
+        <p class="hint">이번 주 기록 ${journeyList().filter(r=>r.date>=ws&&r.date<=addDays(ws,6)&&r.date<=today()).length}번. 자세한 기록은 일상 통계에서 돌아봐요.</p>
       </section>
       <form class="card" data-form="review">
         <div class="card-head"><h2>📝 5분 리뷰</h2></div>
@@ -2394,7 +2387,7 @@
     if (!el) return;
     const id = el.dataset.id;
     switch (el.dataset.act) {
-      case 'go': if(el.dataset.to==='stats'){statsPeriod='week';statsAnchor=null;}return go(el.dataset.to);
+      case 'go': if(el.dataset.to==='stats'){statsPeriod='week';statsAnchor=null;statsLikesOpen=false;}return go(el.dataset.to);
       case 'go-calendar-today': calSel=today();calMonth=monthKey(calSel);return go('cal');
       case 'open-legacy': legacyOpen=true; go('today'); document.querySelector('[data-keep=legacy]')?.scrollIntoView({block:'start'}); return;
       case 'event-ics': exportEventReminder(findEv(id)); return;
@@ -2435,11 +2428,13 @@
       case 'cal-filter': calFilterOpen = !calFilterOpen; render(); return;
       case 'cal-today': newDue='';calMonth = monthKey(today()); calSel = today(); render(); return;
       case 'cal-day': newDue='';calSel = el.dataset.d; render(); return;
-      case 'stats-open': statsPeriod='week';statsAnchor=null;go('stats');return;
+      case 'stats-open': statsPeriod='week';statsAnchor=null;statsLikesOpen=false;go('stats');return;
       case 'stats-period': if(['week','month'].includes(el.dataset.period)){statsPeriod=el.dataset.period;render();}return;
       case 'stats-shift': if(['-1','1'].includes(el.dataset.n))shiftStats(Number(el.dataset.n));return;
       case 'stats-mood': moodPeriod=statsPeriod;moodAnchor=statsAnchor;go('mood');return;
-      case 'stats-likes': go('today');$('#journey')?.scrollIntoView({block:'start'});return;
+      case 'stats-likes': statsLikesOpen=!statsLikesOpen;render();document.querySelector('[data-act=stats-likes]')?.focus({preventScroll:true});return;
+      case 'journey-open-stats': statsPeriod='week';statsAnchor=null;statsLikesOpen=true;go('stats');$('.stats-likes')?.scrollIntoView({block:'start'});return;
+      case 'review-likes': statsPeriod='week';statsAnchor=reviewWeek;statsLikesOpen=true;go('stats');$('.stats-likes')?.scrollIntoView({block:'start'});return;
       case 'stats-money': moneyMonth=monthKey(statsBounds().through);moneyEditId='';go('money');return;
       case 'stats-review': go('review');reviewWeek=weekStart(statsBounds().through);render();return;
       case 'mood-rate': {
@@ -2472,7 +2467,6 @@
       case 'journey-plan': openEvent(null,el.dataset.d||today(),true); return;
       case 'journey-add': openJourney(null,el.dataset.d||today()); return;
       case 'journey-edit': openJourney(id,undefined,!!el.closest('.journey-timeline')); return;
-      case 'journey-history-toggle': journeyHistoryOpen=!journeyHistoryOpen; render(); document.querySelector('[data-act=journey-history-toggle]')?.focus({preventScroll:true}); return;
       case 'journey-quick': {
         const f=el.closest('form[data-form=journey]');
         if(!f||f.dataset.id||!el.dataset.value||localLoadError)return;
