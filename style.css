@@ -873,3 +873,21 @@ input[type=date]::-webkit-date-and-time-value, input[type=time]::-webkit-date-an
 .deadline-finished .deadline-card { margin-top:8px; }
 .stats-like-history { border-top:1px solid var(--line); margin-top:12px; padding-top:12px; }
 .stats-like-history h3 { font-size:14px; margin-bottom:8px; }
+/* 오늘: 가장 가까운 마감만, 단계 연결은 명시적인 버튼으로 */
+.deadline-today { margin:14px 0; padding:12px; border:1px solid var(--line); border-radius:12px; background:var(--card); }
+.deadline-today .card-head h3 { margin:0; font-size:14px; }
+.deadline-mini-title { display:flex; justify-content:space-between; align-items:center; gap:8px; margin:8px 0; }
+.deadline-mini-title b { min-width:0; overflow-wrap:anywhere; font-size:16px; }
+.deadline-mini-title .deadline-badge { flex:none; }
+.deadline-next { display:flex; justify-content:space-between; align-items:center; gap:10px; border:1px solid var(--line); background:var(--soft); border-radius:10px; padding:9px; margin:10px 0; }
+.deadline-next>span:first-child { min-width:0; display:grid; gap:2px; }
+.deadline-next small { color:var(--muted); font-size:11px; }
+.deadline-next strong { font-size:13px; font-weight:650; overflow-wrap:anywhere; }
+.deadline-plan { flex:none; white-space:nowrap; }
+.deadline-linked-status { flex:none; color:var(--good); font-size:11px; }
+.deadline-task-tag { color:var(--blue); background:var(--blue-soft); }
+/* 마감 진행률은 프로젝트별 색 구별 없이 하나의 블루 톤 */
+.deadline-badge:not(.done):not(.urgent) { background:var(--blue-soft); color:var(--blue); }
+.deadline-bar { color:var(--blue); }
+.deadline-bar::-webkit-progress-value { background:var(--blue); }
+.deadline-bar::-moz-progress-bar { background:var(--blue); }

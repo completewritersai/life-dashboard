@@ -3,7 +3,7 @@
 
   /* ---------- 기본 도구 ---------- */
   const KEY = 'life-dashboard-v1';
-  const APP_VERSION = '2027.01.02.3'; // 올릴 때마다 version.json 과 index.html 의 ?v= 도 같이 바꿈
+  const APP_VERSION = '2027.01.02.4'; // 올릴 때마다 version.json 과 index.html 의 ?v= 도 같이 바꿈
   const $ = (s, el = document) => el.querySelector(s);
   const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const uid = () => Math.random().toString(36).slice(2, 9) + Date.now().toString(36).slice(-4);
@@ -167,6 +167,7 @@
     if(v.week!==undefined&&(!plainRecord(v.week)||('items' in v.week&&!Array.isArray(v.week.items))))return false;
     if(v.peaks!==undefined&&(!plainRecord(v.peaks)||Object.values(v.peaks).some(l=>!Array.isArray(l)||!l.every(validRecordId)||l.some(pk=>'steps' in pk&&(!Array.isArray(pk.steps)||!pk.steps.every(validRecordId))))))return false;
     if(d.rules!==undefined&&(!plainRecord(d.rules)||Object.values(d.rules).some(x=>!Array.isArray(x)||!x.every(validRecordId))))return false;
+    if(d.tasks.some(x=>x.deadlineRef!==undefined&&(!plainRecord(x.deadlineRef)||!['eventId','stepId'].every(k=>typeof x.deadlineRef[k]==='string'&&/^[A-Za-z0-9_-]{1,128}$/.test(x.deadlineRef[k])))))return false;
     if(d.tasks.some(x=>['day','due','doneDate'].some(k=>x[k]!=null&&x[k]!==''&&(typeof x[k]!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(x[k])))))return false;
     if(d.events?.some(e=>e.end&&(typeof e.end!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(e.end))||e.time&&(typeof e.time!=='string'||!/^([01]\d|2[0-3]):[0-5]\d$/.test(e.time))))return false;
     if(d.operations?.journey!==undefined && (!Array.isArray(d.operations.journey)||!d.operations.journey.every(validJourneyRecord)||new Set(d.operations.journey.map(r=>r.id)).size!==d.operations.journey.length))return false;
@@ -1013,6 +1014,7 @@
       ${week.length?`<p class="ops-week muted small">이번 주 핵심: ${esc(week[0])}</p>`:''}
       <h3>오늘 할 일 (집중)</h3>
       ${ids.map(rankRow).join('')}
+      ${deadlineTodayCard()}
       <h3>오늘 일정 · 마감</h3>
       ${events.length?events.slice(0,2).map(x=>`<p class="ops-line">📅 ${esc(x.time||'종일')} · ${esc(x.title)}</p>`).join(''):'<p class="muted small">앱에 기록된 오늘 일정 없음</p>'}
       ${due.length?due.slice(0,2).map(x=>`<p class="ops-line">⏰ ${esc(x.text)} <span class="muted small">${esc(shortDate(x.due))}</span></p>`).join(''):'<p class="muted small">오늘까지 기록된 미완료 마감 없음</p>'}
@@ -1555,7 +1557,7 @@
     const urgent = !x.done && x.due ? (x.due === t ? 'due-today' : x.due < t ? 'due-over' : '') : '';
     return `<div class="task ${compact ? 'task-compact' : ''} ${x.done ? 'done' : ''} ${urgent}">
       <input type="checkbox" data-act="toggle-task" data-id="${x.id}" ${x.done ? 'checked' : ''} aria-label="완료">
-      <span class="t"><textarea class="task-text grow-text" rows="1" data-task-text="${x.id}" aria-label="할 일 내용">${esc(x.text)}</textarea><span class="tag task-category">${esc(cat?.label || '기타')}</span>${!compact && g ? `<span class="tag">🎯 ${esc(g)}</span>` : ''}${!compact && pk ? `<span class="tag">⛰️ ${esc(pk.text)}${findStep(pk, x.stepId) ? ` › ${esc(findStep(pk, x.stepId).text)}` : ''}</span>` : ''}${!compact && x.due ? `<span class="due-line">${x.done ? dueTag(x) : `<button type="button" class="due-pick" data-act="open-cal" data-id="${x.id}" aria-label="마감 날짜 바꾸기">${dueTag(x)}</button>`}</span>` : ''}${!compact && !x.done && x.day === t && !extra ? '<span class="tag today-tag">☀️ 오늘 할 일</span>' : ''}</span>
+      <span class="t"><textarea class="task-text grow-text" rows="1" data-task-text="${x.id}" aria-label="할 일 내용">${esc(x.text)}</textarea><span class="tag task-category">${esc(cat?.label || '기타')}</span>${linkedStage(x)?'<span class="tag deadline-task-tag">마감 단계</span>':''}${!compact && g ? `<span class="tag">🎯 ${esc(g)}</span>` : ''}${!compact && pk ? `<span class="tag">⛰️ ${esc(pk.text)}${findStep(pk, x.stepId) ? ` › ${esc(findStep(pk, x.stepId).text)}` : ''}</span>` : ''}${!compact && x.due ? `<span class="due-line">${x.done ? dueTag(x) : `<button type="button" class="due-pick" data-act="open-cal" data-id="${x.id}" aria-label="마감 날짜 바꾸기">${dueTag(x)}</button>`}</span>` : ''}${!compact && !x.done && x.day === t && !extra ? '<span class="tag today-tag">☀️ 오늘 할 일</span>' : ''}</span>
       ${!compact && !x.due && !x.done ? `<button type="button" class="due-pick" data-act="open-cal" data-id="${x.id}" aria-label="마감 날짜 넣기"><span class="due-add">📅</span></button>` : ''}
       ${extra}
       <button class="icon-btn" data-act="del-task" data-id="${x.id}" aria-label="삭제">✕</button>
@@ -1644,15 +1646,68 @@
     const n=daysBetween(today(),e.start);
     return n===0?'D-day':n>0?'D-'+n:'D+'+Math.abs(n);
   }
+  const activeDeadlines=()=>state.events.filter(e=>isDeadline(e)&&!deadlineInfo(e).done).sort((a,b)=>a.start.localeCompare(b.start));
+  const linkedTasks=(eventId,stepId)=>state.tasks.filter(t=>t.deadlineRef?.eventId===eventId&&t.deadlineRef?.stepId===stepId);
+  function linkedStage(task){
+    const ref=task?.deadlineRef;if(!ref)return null;
+    const ev=findEv(ref.eventId),step=ev?.deadline?.steps?.find(x=>x.id===ref.stepId);
+    return ev&&step?{ev,step}:null;
+  }
+  function deadlineStageAction(e,step){
+    if(!step)return '';
+    const linked=linkedTasks(e.id,step.id).find(t=>!t.done&&t.day===today());
+    return linked?'<span class="deadline-linked-status">오늘 할 일에 연결됨</span>':
+      `<button class="btn sm ghost deadline-plan" data-act="deadline-plan-step" data-id="${esc(e.id)}" data-step="${esc(step.id)}">오늘 할 일로</button>`;
+  }
+  function deadlineTodayCard(){
+    const all=activeDeadlines(),e=all[0];if(!e)return '';
+    const {steps,checked}=deadlineInfo(e),next=steps.find(x=>!x.done),pct=steps.length?Math.round(100*checked/steps.length):null;
+    return `<div class="deadline-today"><div class="card-head"><h3>가장 가까운 마감</h3><button class="btn sm ghost" data-act="go-deadlines">전체 ${all.length}개 ›</button></div>
+      <div class="deadline-mini-title"><b>${esc(e.title)}</b><span class="deadline-badge ${e.start<=today()?'urgent':''}">${deadlineLabel(e)}</span></div>
+      <div class="deadline-progress row between"><span>${esc(shortDate(e.start))} · ${steps.length?checked+'/'+steps.length+' 단계':'단계 미설정'}</span><b>${pct===null?'—':pct+'%'}</b></div>
+      ${pct===null?'':`<progress class="deadline-bar" max="100" value="${pct}" aria-label="마감 진행률"></progress>`}
+      ${next?`<div class="deadline-next"><span><small>다음 단계</small><strong>${esc(next.text)}</strong></span>${deadlineStageAction(e,next)}</div>`:''}
+    </div>`;
+  }
+  function setDeadlineStage(eventId,stepId,done){
+    const ev=findEv(eventId),step=ev?.deadline?.steps?.find(x=>x.id===stepId);
+    if(localLoadError||!step)return false;
+    const oldEvents=state.events,oldTasks=state.tasks;
+    state.events=oldEvents.map(x=>x.id===ev.id?{...x,deadline:{...x.deadline,done:false,steps:x.deadline.steps.map(st=>st.id===stepId?{...st,done}:st)}}:x);
+    state.tasks=oldTasks.map(x=>x.deadlineRef?.eventId===ev.id&&x.deadlineRef?.stepId===stepId&&!!x.done!==done?{...x,done,doneDate:done?today():null}:x);
+    if(!save()){state.events=oldEvents;state.tasks=oldTasks;return false;}
+    return true;
+  }
+  function planDeadlineStep(eventId,stepId){
+    const ev=findEv(eventId),step=ev?.deadline?.steps?.find(x=>x.id===stepId);
+    if(localLoadError||!isDeadline(ev)||!step||step.done)return;
+    const old=state.tasks,linked=linkedTasks(eventId,stepId).find(t=>!t.done)||linkedTasks(eventId,stepId)[0];
+    if(linked&&linked.day===today()&&!linked.done){toast('이미 오늘 할 일에 연결돼 있어요.');return;}
+    const name=colorName(evc(ev)).toLowerCase();
+    const cat=catList().find(x=>name&&(x.label.toLowerCase()===name||x.id.toLowerCase()===name))?.id||'etc';
+    state.tasks=linked?old.map(t=>t.id===linked.id?{...t,day:today(),done:false,doneDate:null}:t):old.concat({
+      id:uid(),text:ev.title+' · '+step.text,cat,goalId:null,peakId:null,stepId:null,done:false,created:today(),doneDate:null,due:'',day:today(),deadlineRef:{eventId,stepId}
+    });
+    if(!save()){state.tasks=old;return;}
+    render();toast('오늘 할 일에 연결했어요. 완료하면 마감 진행률도 바뀌어요.');
+  }
+  function detachMissingDeadlineRefs(tasks,eventId,steps){
+    const valid=new Set(steps.map(s=>s.id));
+    return tasks.map(t=>{
+      if(t.deadlineRef?.eventId!==eventId||valid.has(t.deadlineRef.stepId))return t;
+      const {deadlineRef,...rest}=t;return rest;
+    });
+  }
   function renderDeadlines(){
     const all=state.events.filter(isDeadline).sort((a,b)=>Number(deadlineInfo(a).done)-Number(deadlineInfo(b).done)||a.start.localeCompare(b.start));
     const active=all.filter(e=>!deadlineInfo(e).done), completed=all.filter(e=>deadlineInfo(e).done);
     const card=e=>{
-      const {steps,checked,done}=deadlineInfo(e), pct=steps.length?Math.round(checked/steps.length*100):done?100:0;
+      const {steps,checked,done}=deadlineInfo(e), next=steps.find(x=>!x.done), pct=steps.length?Math.round(checked/steps.length*100):done?100:0;
       return `<article class="deadline-card" data-deadline-id="${esc(e.id)}"><div class="row between"><span class="deadline-badge ${done?'done':e.start<=today()?'urgent':''}">${deadlineLabel(e)}</span><span class="small muted">${esc(shortDate(e.start))} 마감</span></div>
         <div class="deadline-title"><b>${esc(e.title)}</b><button class="btn sm ghost" data-act="ev-edit" data-id="${esc(e.id)}">편집</button></div>
         <div class="deadline-progress row between"><span>${steps.length?checked+'/'+steps.length+' 단계':done?'완료':'단계 미설정'}</span><b>${steps.length||done?pct+'%':'—'}</b></div>
         ${steps.length||done?`<progress class="deadline-bar" max="100" value="${pct}" aria-label="실제 완료 단계"></progress>`:''}
+        ${next?`<div class="deadline-next"><span><small>다음 단계</small><strong>${esc(next.text)}</strong></span>${deadlineStageAction(e,next)}</div>`:''}
         ${steps.length?`<div class="deadline-steps">${steps.map((step,i)=>`<button type="button" class="deadline-step ${step.done?'done':''}" aria-pressed="${step.done}" data-act="deadline-step" data-id="${esc(e.id)}" data-step="${esc(step.id)}"><span class="deadline-check">${step.done?'✓':i+1}</span><span>${esc(step.text)}</span></button>`).join('')}</div>`:`<button class="btn sm ${done?'ghost':'primary'}" data-act="deadline-complete" data-id="${esc(e.id)}">${done?'완료 취소':'완료하기'}</button>`}
       </article>`;
     };
@@ -2486,13 +2541,17 @@
         if(!['tasks','progress'].includes(el.dataset.v))return;
         calTaskView=el.dataset.v;render();$('#calendar-task-list')?.scrollIntoView({block:'nearest'});return;
       }
-      case 'deadline-step':
+      case 'go-deadlines': calTaskView='progress';go('cal');$('#calendar-task-list')?.scrollIntoView({block:'start'});return;
+      case 'deadline-plan-step': planDeadlineStep(id,el.dataset.step);return;
+      case 'deadline-step': {
+        const ev=findEv(id),step=ev?.deadline?.steps?.find(x=>x.id===el.dataset.step);
+        if(isDeadline(ev)&&step&&setDeadlineStage(id,step.id,!step.done))render();
+        return;
+      }
       case 'deadline-complete': {
         const ev=findEv(id);if(localLoadError||!isDeadline(ev))return;
         const prev=ev.deadline;let next={...prev,steps:prev.steps.map(x=>({...x}))};
-        if(el.dataset.act==='deadline-step'){
-          const step=next.steps.find(x=>x.id===el.dataset.step);if(!step)return;step.done=!step.done;next.done=false;
-        }else{if(next.steps.length)return;next.done=!next.done;}
+        if(next.steps.length)return;next.done=!next.done;
         ev.deadline=next;if(!save()){ev.deadline=prev;return;}render();return;
       }
       case 'ev-add': openEvent(null, el.dataset.d || calSel); return;
@@ -2500,9 +2559,10 @@
       case 'ev-del': {
         // 창이 하나뿐이라 확인창 대신 버튼을 한 번 더 누르게 함
         if (el.dataset.armed !== '1') { el.dataset.armed = '1'; el.textContent = '한 번 더 누르면 지워져요'; return; }
-        state.events = state.events.filter((x) => x.id !== id);
-        closeDlg();
-        break;
+        const oe=state.events,ot=state.tasks;
+        state.events=oe.filter(x=>x.id!==id);state.tasks=detachMissingDeadlineRefs(ot,id,[]);
+        if(!save()){state.events=oe;state.tasks=ot;return;}
+        closeDlg();render();return;
       }
       case 'dismiss-onboard': state.onboardDismissed = true; break;
       case 'ops-health': {
@@ -2527,6 +2587,8 @@
       case 'toggle-task': {
         const x = state.tasks.find((t) => t.id === id);
         if (!x) return;
+        const linked=linkedStage(x);
+        if(linked){const ok=setDeadlineStage(linked.ev.id,linked.step.id,!x.done);render();if(ok&&!x.done)toast('할 일과 마감 단계가 함께 완료됐어요.');return;}
         x.done = !x.done;
         x.doneDate = x.done ? today() : null;
         if (x.done) toast('✅ 끝! 주간 리뷰의 끝낸 일로 옮겼어요');
@@ -2850,6 +2912,8 @@
       case 'undo-done': {
         const x = state.tasks.find((y) => y.id === id);
         if (!x) return;
+        const linked=linkedStage(x);
+        if(linked){if(setDeadlineStage(linked.ev.id,linked.step.id,false)){render();toast('할 일과 마감 단계를 함께 되돌렸어요.');}return;}
         x.done = false; x.doneDate = null;
         toast('↩︎ 오늘 할 일로 되돌렸어요');
         break;
@@ -3198,10 +3262,11 @@
         deadline={active:true,steps,done:!steps.length&&!old.length&&deadline?.done===true};
       }else if(deadline)deadline={...deadline,active:false};
       const rec = { title, start, end, time: end || !f.elements.hasTime?.checked ? '' : val('time'), color: Number(val('color')) || 0, personal: !!f.elements.personal?.checked, reminder: REMINDER_OPTIONS.includes(Number(val('reminder')))?Number(val('reminder')):10, shape: val('shape') === 'fill' ? 'fill' : 'arrow',...(deadline?{deadline}:{}) };
-      const oldEvents=state.events,oldColors=state.calView.hiddenColors;
+      const oldEvents=state.events,oldColors=state.calView.hiddenColors,oldTasks=state.tasks;
+      if(previous&&deadline)state.tasks=detachMissingDeadlineRefs(oldTasks,previous.id,deadline.steps);
       state.events=previous?oldEvents.map(x=>x.id===previous.id?{...x,...rec}:x):oldEvents.concat({id:uid(),...rec,created:today()});
       state.calView.hiddenColors = oldColors.filter(x=>x!==rec.color);
-      if(!save()){state.events=oldEvents;state.calView.hiddenColors=oldColors;return;}
+      if(!save()){state.events=oldEvents;state.calView.hiddenColors=oldColors;state.tasks=oldTasks;return;}
       calMonth = monthKey(start); calSel = start;
       closeDlg(); render();
       return;
